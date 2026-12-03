@@ -8,6 +8,8 @@ namespace Daybook.Views;
 
 internal sealed class SettingsView : UserControl
 {
+    private const string PresetDailyTemplate = "## Top 3\n- [ ] \n- [ ] \n- [ ] \n\n## Log\n\n## End of Day\n";
+
     private readonly Func<AppSettings> _getSettings;
     private readonly Action<AppSettings> _onSaveSettings;
 
@@ -19,12 +21,14 @@ internal sealed class SettingsView : UserControl
     private readonly EInkInputFrame _ollamaEndpointInput;
     private readonly EInkInputFrame _ollamaModelInput;
     private readonly EInkInputFrame _notesFolderInput;
+    private readonly EInkInputFrame _templateInput;
 
     private readonly EInkInputFrame _hkQuickBarInput;
     private readonly EInkInputFrame _hkClipboardInput;
     private readonly EInkInputFrame _hkAiClipboardInput;
     private readonly EInkInputFrame _hkWindowPinInput;
     private readonly EInkInputFrame _hkEyedropperInput;
+    private readonly EInkInputFrame _hkNoteSearchInput;
 
     private readonly CheckBox _startupCheck;
     private readonly Label _statusLabel;
@@ -45,7 +49,7 @@ internal sealed class SettingsView : UserControl
         var content = new EInkPanel
         {
             Location = new Point(18, 14),
-            Size = new Size(680, 560),
+            Size = new Size(680, 700),
             BackColor = EditorialTheme.Paper
         };
 
@@ -98,7 +102,7 @@ internal sealed class SettingsView : UserControl
         content.Controls.Add(_ollamaModelInput);
         y += 44;
 
-        AddSectionHeader(content, "NOTES STORAGE & WINDOWS STARTUP", ref y);
+        AddSectionHeader(content, "NOTES STORAGE, TEMPLATE & WINDOWS STARTUP", ref y);
 
         AddRowLabel(content, "NOTES FOLDER", y);
         _notesFolderInput = new EInkInputFrame(@"%AppData%\Daybook\notes") { Location = new Point(170, y), Size = new Size(310, 28) };
@@ -123,8 +127,14 @@ internal sealed class SettingsView : UserControl
                 string dir = _notesFolderInput.Input.Text.Trim();
                 if (!string.IsNullOrEmpty(dir))
                 {
-                    Directory.CreateDirectory(dir);
-                    Process.Start(new ProcessStartInfo { FileName = dir, UseShellExecute = true });
+                    string full = Path.GetFullPath(dir);
+                    Directory.CreateDirectory(full);
+                    if (Directory.Exists(full))
+                    {
+                        var psi = new ProcessStartInfo { FileName = "explorer.exe", UseShellExecute = false };
+                        psi.ArgumentList.Add(full);
+                        Process.Start(psi);
+                    }
                 }
             }
             catch
@@ -136,6 +146,23 @@ internal sealed class SettingsView : UserControl
         content.Controls.Add(browseBtn);
         content.Controls.Add(openBtn);
         y += 36;
+
+        AddRowLabel(content, "DAILY TEMPLATE", y);
+        _templateInput = new EInkInputFrame("Optional starter template for new days (supports {{date}} & {{day}}; blank = ## Notes)", multiline: true)
+        {
+            Location = new Point(170, y),
+            Size = new Size(456, 86)
+        };
+        content.Controls.Add(_templateInput);
+        y += 92;
+
+        var presetBtn = new EInkButton("PRESET: TOP 3 / LOG / EOD") { Location = new Point(170, y), Size = new Size(196, 24) };
+        var clearTplBtn = new EInkButton("USE DEFAULT") { Location = new Point(372, y), Size = new Size(102, 24) };
+        presetBtn.Click += (_, _) => _templateInput.Input.Text = PresetDailyTemplate.Replace("\n", Environment.NewLine);
+        clearTplBtn.Click += (_, _) => _templateInput.Input.Text = string.Empty;
+        content.Controls.Add(presetBtn);
+        content.Controls.Add(clearTplBtn);
+        y += 32;
 
         _startupCheck = new CheckBox
         {
@@ -158,6 +185,7 @@ internal sealed class SettingsView : UserControl
         _hkWindowPinInput = AddHotkeyRow(content, "PIN WINDOW", y, "Ctrl+Shift+T", 470, labelX: 380);
         y += 34;
         _hkEyedropperInput = AddHotkeyRow(content, "EYEDROPPER", y, "Ctrl+Shift+C", 170);
+        _hkNoteSearchInput = AddHotkeyRow(content, "NOTE SEARCH", y, "Ctrl+Shift+F", 470, labelX: 380);
         y += 42;
 
         var saveBtn = new EInkButton("SAVE SETTINGS")
@@ -171,7 +199,7 @@ internal sealed class SettingsView : UserControl
         _statusLabel = new Label
         {
             Location = new Point(324, y),
-            Size = new Size(320, 32),
+            Size = new Size(340, 32),
             Font = EditorialTheme.Mono(8.5f, FontStyle.Bold),
             ForeColor = EditorialTheme.Accent,
             TextAlign = ContentAlignment.MiddleLeft
@@ -194,11 +222,13 @@ internal sealed class SettingsView : UserControl
         _ollamaEndpointInput.Input.Text = s.OllamaEndpoint;
         _ollamaModelInput.Input.Text = s.OllamaModel;
         _notesFolderInput.Input.Text = s.NotesDirectory;
+        _templateInput.Input.Text = (s.DailyNoteTemplate ?? string.Empty).Replace("\r\n", "\n").Replace("\n", Environment.NewLine);
         _hkQuickBarInput.Input.Text = s.HotkeyQuickBar;
         _hkClipboardInput.Input.Text = s.HotkeyClipboard;
         _hkAiClipboardInput.Input.Text = s.HotkeyAiClipboard;
         _hkWindowPinInput.Input.Text = s.HotkeyWindowPin;
         _hkEyedropperInput.Input.Text = s.HotkeyEyedropper;
+        _hkNoteSearchInput.Input.Text = string.IsNullOrWhiteSpace(s.HotkeyNoteSearch) ? "Ctrl+Shift+F" : s.HotkeyNoteSearch;
         _startupCheck.Checked = StartupManager.IsEnabled() || s.StartWithWindows;
         _statusLabel.Text = string.Empty;
     }
@@ -227,16 +257,18 @@ internal sealed class SettingsView : UserControl
             ? "llama3.2"
             : _ollamaModelInput.Input.Text.Trim();
         updated.NotesDirectory = _notesFolderInput.Input.Text.Trim();
+        updated.DailyNoteTemplate = _templateInput.Input.Text.Replace("\r\n", "\n").TrimEnd('\n');
         updated.HotkeyQuickBar = _hkQuickBarInput.Input.Text.Trim();
         updated.HotkeyClipboard = _hkClipboardInput.Input.Text.Trim();
         updated.HotkeyAiClipboard = _hkAiClipboardInput.Input.Text.Trim();
         updated.HotkeyWindowPin = _hkWindowPinInput.Input.Text.Trim();
         updated.HotkeyEyedropper = _hkEyedropperInput.Input.Text.Trim();
+        updated.HotkeyNoteSearch = _hkNoteSearchInput.Input.Text.Trim();
         updated.StartWithWindows = _startupCheck.Checked;
 
         _ = StartupManager.SetEnabled(updated.StartWithWindows);
         _onSaveSettings(updated);
-        _statusLabel.Text = "SAVED · HOTKEYS & PREFERENCES UPDATED";
+        _statusLabel.Text = "SAVED · TEMPLATE, HOTKEYS & PREFERENCES UPDATED";
     }
 
     private static void AddSectionHeader(Control parent, string title, ref int y)

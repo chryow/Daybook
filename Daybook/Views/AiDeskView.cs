@@ -17,6 +17,7 @@ internal sealed class AiDeskView : UserControl
 
     private readonly EInkInputFrame _askInput;
     private readonly EInkButton _askButton;
+    private readonly EInkButton _digestButton;
     private readonly TextBox _askOutput;
 
     private readonly TextBox _clipSourceBox;
@@ -51,15 +52,15 @@ internal sealed class AiDeskView : UserControl
             Orientation = Orientation.Horizontal,
             BackColor = EditorialTheme.Hairline,
             SplitterWidth = 1,
-            SplitterDistance = 240
+            SplitterDistance = 264
         };
         split.Panel1.BackColor = EditorialTheme.Paper;
         split.Panel2.BackColor = EditorialTheme.Paper;
 
-        // === TOP PANEL: ASK MY NOTES ===
+        // === TOP PANEL: ASK MY NOTES + WEEKLY DIGEST ===
         var askTitle = new Label
         {
-            Text = "ASK MY NOTES  —  LOCAL MEMORY SEARCH",
+            Text = "ASK MY NOTES  &  WEEKLY DIGEST (7D)",
             Dock = DockStyle.Top,
             Height = 24,
             Font = EditorialTheme.Serif(10.5f, FontStyle.Bold),
@@ -75,17 +76,26 @@ internal sealed class AiDeskView : UserControl
             Padding = new Padding(0, 4, 0, 4)
         };
 
+        _digestButton = new EInkButton("WEEKLY DIGEST")
+        {
+            Dock = DockStyle.Right,
+            Width = 120
+        };
+        _digestButton.Click += async (_, _) => await RunWeeklyDigestAsync();
+
+        var digestSpacer = new Panel { Dock = DockStyle.Right, Width = 6, BackColor = EditorialTheme.Paper };
+
         _askButton = new EInkButton("ASK DESK")
         {
             Dock = DockStyle.Right,
-            Width = 96,
+            Width = 88,
             IsPrimary = true
         };
         _askButton.Click += async (_, _) => await RunAskNotesAsync();
 
         var askSpacer = new Panel { Dock = DockStyle.Right, Width = 8, BackColor = EditorialTheme.Paper };
 
-        _askInput = new EInkInputFrame("Ask across daily notes (e.g. \"what did we decide last week about release?\")")
+        _askInput = new EInkInputFrame("Ask across daily notes (e.g. \"what did we decide last week?\")")
         {
             Dock = DockStyle.Fill
         };
@@ -101,6 +111,8 @@ internal sealed class AiDeskView : UserControl
         askBar.Controls.Add(_askInput);
         askBar.Controls.Add(askSpacer);
         askBar.Controls.Add(_askButton);
+        askBar.Controls.Add(digestSpacer);
+        askBar.Controls.Add(_digestButton);
 
         var askOutputFrame = new EInkPanel
         {
@@ -124,7 +136,7 @@ internal sealed class AiDeskView : UserControl
             ForeColor = EditorialTheme.Ink,
             Font = EditorialTheme.Mono(8.8f, FontStyle.Regular),
             ScrollBars = ScrollBars.Vertical,
-            Text = "Ask a question to search all local YYYY-MM-DD.md notes with exact [YYYY-MM-DD] date citations.\r\nWorks with Gemini API, local Ollama, or zero-API offline TF-IDF search."
+            Text = "Ask a question across all local YYYY-MM-DD.md notes with [YYYY-MM-DD] citations, or click WEEKLY DIGEST to generate a 7-day Friday standup report (with automatic offline task rollup fallback)."
         };
         askOutputInner.Controls.Add(_askOutput);
         askOutputFrame.Controls.Add(askOutputInner);
@@ -134,14 +146,45 @@ internal sealed class AiDeskView : UserControl
             e.Graphics.DrawRectangle(pen, 0, 0, askOutputFrame.Width - 1, askOutputFrame.Height - 1);
         };
 
+        var askActionBar = new EInkPanel
+        {
+            Dock = DockStyle.Bottom,
+            Height = 32,
+            BackColor = EditorialTheme.Paper,
+            Padding = new Padding(0, 4, 0, 4)
+        };
+        var copyAskBtn = new EInkButton("COPY OUTPUT") { Dock = DockStyle.Right, Width = 104, Height = 24 };
+        var askActGap = new Panel { Dock = DockStyle.Right, Width = 6, BackColor = EditorialTheme.Paper };
+        var appendAskBtn = new EInkButton("APPEND TO TODAY") { Dock = DockStyle.Right, Width = 124, Height = 24 };
+
+        copyAskBtn.Click += (_, _) =>
+        {
+            if (!string.IsNullOrWhiteSpace(_askOutput.Text))
+            {
+                _copyPlainText(_askOutput.Text);
+                _showToast("[ COPIED OUTPUT ]");
+            }
+        };
+        appendAskBtn.Click += (_, _) =>
+        {
+            if (!string.IsNullOrWhiteSpace(_askOutput.Text))
+            {
+                _appendToToday(_askOutput.Text);
+                _showToast("[ APPENDED TO TODAY ]");
+            }
+        };
+
+        askActionBar.Controls.Add(appendAskBtn);
+        askActionBar.Controls.Add(askActGap);
+        askActionBar.Controls.Add(copyAskBtn);
+
         var askSpacerTop = new Panel { Dock = DockStyle.Top, Height = 6, BackColor = EditorialTheme.Paper };
-        var askSpacerBottom = new Panel { Dock = DockStyle.Bottom, Height = 10, BackColor = EditorialTheme.Paper };
 
         split.Panel1.Controls.Add(askOutputFrame);
         split.Panel1.Controls.Add(askSpacerTop);
         split.Panel1.Controls.Add(askBar);
         split.Panel1.Controls.Add(askTitle);
-        split.Panel1.Controls.Add(askSpacerBottom);
+        split.Panel1.Controls.Add(askActionBar);
 
         // === BOTTOM PANEL: CLIPBOARD QUICK-TRANSFORM ===
         var clipHeaderPanel = new EInkPanel
@@ -278,6 +321,7 @@ internal sealed class AiDeskView : UserControl
         }
 
         _askButton.Enabled = false;
+        _digestButton.Enabled = false;
         _askButton.Text = "SEARCHING…";
         _askOutput.Text = "Searching local daily notes...";
 
@@ -295,6 +339,33 @@ internal sealed class AiDeskView : UserControl
         {
             _askButton.Text = "ASK DESK";
             _askButton.Enabled = true;
+            _digestButton.Enabled = true;
+        }
+    }
+
+    private async Task RunWeeklyDigestAsync()
+    {
+        _askButton.Enabled = false;
+        _digestButton.Enabled = false;
+        _digestButton.Text = "COMPILING…";
+        _askOutput.Text = "Aggregating the last 7 daily notes into a weekly digest...";
+
+        try
+        {
+            AiResult result = await _aiClient.GenerateWeeklyDigestAsync(
+                _getSettings(),
+                _getNotesDir(),
+                DateOnly.FromDateTime(DateTime.Now),
+                days: 7);
+
+            _askOutput.Text = result.Content.Replace("\r\n", "\n").Replace("\n", Environment.NewLine);
+            _showToast(result.IsOfflineFallback ? "[ OFFLINE WEEKLY ROLLUP ]" : "[ WEEKLY DIGEST READY ]");
+        }
+        finally
+        {
+            _digestButton.Text = "WEEKLY DIGEST";
+            _askButton.Enabled = true;
+            _digestButton.Enabled = true;
         }
     }
 

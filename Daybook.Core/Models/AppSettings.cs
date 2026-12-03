@@ -10,6 +10,8 @@ public sealed class AppSettings
 {
     public string NotesDirectory { get; set; } = string.Empty;
 
+    public string DailyNoteTemplate { get; set; } = string.Empty;
+
     public AiProvider AiProvider { get; set; } = AiProvider.Gemini;
 
     public string GeminiApiKey { get; set; } = string.Empty;
@@ -32,6 +34,8 @@ public sealed class AppSettings
 
     public string HotkeyEyedropper { get; set; } = "Ctrl+Shift+C";
 
+    public string HotkeyNoteSearch { get; set; } = "Ctrl+Shift+F";
+
     public List<string> RecentColors { get; set; } = new();
 
     public int WindowWidth { get; set; } = 920;
@@ -41,6 +45,7 @@ public sealed class AppSettings
     public AppSettings Clone() => new()
     {
         NotesDirectory = NotesDirectory,
+        DailyNoteTemplate = DailyNoteTemplate,
         AiProvider = AiProvider,
         GeminiApiKey = GeminiApiKey,
         GeminiModel = GeminiModel,
@@ -52,6 +57,7 @@ public sealed class AppSettings
         HotkeyAiClipboard = HotkeyAiClipboard,
         HotkeyWindowPin = HotkeyWindowPin,
         HotkeyEyedropper = HotkeyEyedropper,
+        HotkeyNoteSearch = HotkeyNoteSearch,
         RecentColors = new List<string>(RecentColors),
         WindowWidth = WindowWidth,
         WindowHeight = WindowHeight

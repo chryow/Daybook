@@ -15,7 +15,11 @@ public enum QuickCommandKind
     OpenTools = 10,
     OpenSettings = 11,
     Eyedropper = 12,
-    PinForegroundWindow = 13
+    PinForegroundWindow = 13,
+    UnitConversion = 14,
+    UtilityGenerator = 15,
+    ColorInfo = 16,
+    OpenSearch = 17
 }
 
 public sealed record QuickCommandResult(
@@ -26,4 +30,6 @@ public sealed record QuickCommandResult(
     string? CaptureText = null,
     bool CaptureAsTask = false,
     TimeSpan? TimerDuration = null,
-    string? TimerLabel = null);
+    string? TimerLabel = null,
+    bool ExcludeFromClipboardLedger = false,
+    string? ColorSwatchHex = null);

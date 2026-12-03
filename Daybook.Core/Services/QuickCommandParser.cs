@@ -13,13 +13,14 @@ public static class QuickCommandParser
     private static readonly CatalogCommand[] Catalog =
     [
         new(QuickCommandKind.OpenToday, "Open Today's Note", "Jump to the daily Markdown ledger", ["today", "note", "ledger", "daily", "journal"]),
+        new(QuickCommandKind.OpenSearch, "Search Notes & #tags", "Full-text search across all daily notes (Ctrl+Shift+F)", ["search", "find", "tags", "tag", "grep"]),
         new(QuickCommandKind.OpenClipboard, "Open Clipboard Ledger", "Search & pin recent 50 clipboard entries", ["clipboard", "clip", "history", "paste", "snippets"]),
-        new(QuickCommandKind.OpenAiDesk, "Open AI Desk", "Ask My Notes & Clipboard Quick-Transforms", ["ai", "ask", "desk", "transform", "gemini", "ollama"]),
+        new(QuickCommandKind.OpenAiDesk, "Open AI Desk", "Ask My Notes, Weekly Digest & Clipboard Quick-Transforms", ["ai", "ask", "desk", "digest", "weekly", "transform", "gemini", "ollama"]),
         new(QuickCommandKind.ToggleStayAwake, "Toggle Stay-Awake", "Prevent Windows display and system sleep", ["awake", "stay awake", "stay-awake", "caffeine", "sleep", "keep awake"]),
         new(QuickCommandKind.Eyedropper, "Pick Screen Color (Eyedropper)", "Capture #RRGGBB pixel color anywhere on screen", ["pick color", "eyedropper", "color", "colour", "hex", "dropper", "eye"]),
         new(QuickCommandKind.PinForegroundWindow, "Pin Foreground Window", "Toggle Always-On-Top with vermilion border", ["pin", "pin window", "topmost", "always on top", "ontop"]),
         new(QuickCommandKind.OpenTools, "Open Desk Tools", "Timer, Stay-Awake, Pinned Windows, Recent Swatches", ["tools", "timer", "swatches", "utilities"]),
-        new(QuickCommandKind.OpenSettings, "Open Settings", "API key, Ollama URL, Notes folder, Hotkeys, Startup", ["settings", "config", "preferences", "api", "hotkeys"])
+        new(QuickCommandKind.OpenSettings, "Open Settings", "API key, Ollama URL, Templates, Notes folder, Hotkeys", ["settings", "config", "preferences", "template", "api", "hotkeys"])
     ];
 
     public static QuickCommandResult ParsePrimary(string? input, DateTimeOffset? referenceNowUtc = null)
@@ -27,7 +28,7 @@ public static class QuickCommandParser
         var suggestions = GetSuggestions(input, referenceNowUtc);
         return suggestions.Count > 0
             ? suggestions[0]
-            : new QuickCommandResult(QuickCommandKind.None, "Type a calculation, timezone, > note, or command...", string.Empty);
+            : new QuickCommandResult(QuickCommandKind.None, "Type math, units, timezone, #HEX, uuid, pass, ts, > note...", string.Empty);
     }
 
     public static IReadOnlyList<QuickCommandResult> GetSuggestions(string? input, DateTimeOffset? referenceNowUtc = null)
@@ -67,7 +68,40 @@ public static class QuickCommandParser
             return [timerCmd];
         }
 
-        // 3. Inline Math evaluator (<1ms)
+        // 3. HEX Contrast & Color Converter: "#B84A39", "#fff"
+        if (ColorContrastEvaluator.TryEvaluate(trimmed, out ColorContrastResult colorRes))
+        {
+            return
+            [
+                new QuickCommandResult(
+                    QuickCommandKind.ColorInfo,
+                    colorRes.FormattedDisplay,
+                    colorRes.Subtitle,
+                    CopyValue: colorRes.CopyValue,
+                    ColorSwatchHex: colorRes.Hex)
+            ];
+        }
+
+        // 4. Instant Utility Generators: "uuid", "pass 20", "ts", "ts 1733200000"
+        if (UtilityGeneratorEvaluator.TryEvaluate(trimmed, out QuickCommandResult genRes, referenceNowUtc))
+        {
+            return [genRes];
+        }
+
+        // 5. Offline Unit Converter: "12 km to mi", "72 f to c", "180 lbs to kg", "512 mb to gb"
+        if (UnitConverterEvaluator.TryEvaluate(trimmed, out UnitEvalResult unitRes))
+        {
+            return
+            [
+                new QuickCommandResult(
+                    QuickCommandKind.UnitConversion,
+                    unitRes.FormattedDisplay,
+                    "Offline unit conversion — press Enter to copy result",
+                    CopyValue: unitRes.CopyValue)
+            ];
+        }
+
+        // 6. Inline Math evaluator (<1ms)
         if (InlineMathEvaluator.TryEvaluate(trimmed, out MathEvalResult math))
         {
             return
@@ -80,7 +114,7 @@ public static class QuickCommandParser
             ];
         }
 
-        // 4. Inline Timezone evaluator (<1ms)
+        // 7. Inline Timezone evaluator (<1ms)
         if (TimezoneEvaluator.TryEvaluate(trimmed, out TimezoneEvalResult tz, referenceNowUtc))
         {
             return
@@ -93,7 +127,7 @@ public static class QuickCommandParser
             ];
         }
 
-        // 5. Instant utility / navigation commands
+        // 8. Instant utility / navigation commands
         var matches = new List<(int Score, QuickCommandResult Result)>();
         foreach (var cmd in Catalog)
         {

@@ -15,6 +15,11 @@ internal sealed class MainForm : Form
     private const int HotkeyIdAiClipboard = 1003;
     private const int HotkeyIdWindowPin = 1004;
     private const int HotkeyIdEyedropper = 1005;
+    private const int HotkeyIdNoteSearch = 1006;
+
+    // Standard Windows clipboard privacy format names used by password managers & Win+V history
+    private const string ClipboardFormatExcludeMonitor = "ExcludeClipboardContentFromMonitorProcessing";
+    private const string ClipboardFormatCanIncludeHistory = "CanIncludeInClipboardHistory";
 
     private readonly uint _singleInstanceShowMessage;
     private readonly SettingsManager _settingsManager;
@@ -22,6 +27,7 @@ internal sealed class MainForm : Form
     private AppSettings _settings;
 
     private readonly DailyLedgerService _dailyLedger;
+    private readonly GlobalNoteSearchService _noteSearchService;
     private readonly ClipboardLedger _clipboardLedger;
     private readonly DeskTimerState _timerState;
     private readonly StayAwakeManager _stayAwake;
@@ -42,6 +48,7 @@ internal sealed class MainForm : Form
 
     // Navigation rail
     private readonly EInkNavButton _navToday;
+    private readonly EInkNavButton _navSearch;
     private readonly EInkNavButton _navAiDesk;
     private readonly EInkNavButton _navClipboard;
     private readonly EInkNavButton _navTools;
@@ -50,6 +57,7 @@ internal sealed class MainForm : Form
     // Views
     private readonly EInkPanel _contentHost;
     private readonly TodayLedgerView _todayView;
+    private readonly NoteSearchView _searchView;
     private readonly AiDeskView _aiDeskView;
     private readonly ClipboardLedgerView _clipboardView;
     private readonly ToolsView _toolsView;
@@ -72,7 +80,8 @@ internal sealed class MainForm : Form
 
         _settings = _settingsManager.Load();
         string notesDir = _settingsManager.ResolveNotesDirectory(_settings);
-        _dailyLedger = new DailyLedgerService(notesDir);
+        _dailyLedger = new DailyLedgerService(notesDir, _settings.DailyNoteTemplate);
+        _noteSearchService = new GlobalNoteSearchService();
 
         _clipboardLedger = new ClipboardLedger(ClipboardLedger.DefaultMaxEntries);
         _clipboardLedger.LoadFromFile(_settingsManager.ClipboardFilePath);
@@ -170,6 +179,7 @@ internal sealed class MainForm : Form
         };
 
         _navToday = new EInkNavButton("TODAY") { Dock = DockStyle.Top };
+        _navSearch = new EInkNavButton("SEARCH") { Dock = DockStyle.Top };
         _navAiDesk = new EInkNavButton("AI DESK") { Dock = DockStyle.Top };
         _navClipboard = new EInkNavButton("CLIPBOARD")
         {
@@ -202,6 +212,7 @@ internal sealed class MainForm : Form
         navRail.Controls.Add(_navTools);
         navRail.Controls.Add(_navClipboard);
         navRail.Controls.Add(_navAiDesk);
+        navRail.Controls.Add(_navSearch);
         navRail.Controls.Add(_navToday);
 
         // === FOOTER (#EFECE6, 1px #1A1A1A top rule) ===
@@ -215,18 +226,18 @@ internal sealed class MainForm : Form
 
         var footerLeft = new Label
         {
-            Text = "ALT+SPACE QUICK BAR · CTRL+SHIFT+T PIN · CTRL+SHIFT+C PICK",
+            Text = "ALT+SPACE QUICK BAR · CTRL+SHIFT+F SEARCH · CTRL+SHIFT+T PIN · CTRL+SHIFT+C PICK",
             Dock = DockStyle.Fill,
-            Font = EditorialTheme.Mono(8f, FontStyle.Regular),
+            Font = EditorialTheme.Mono(7.8f, FontStyle.Regular),
             ForeColor = EditorialTheme.Muted,
             TextAlign = ContentAlignment.MiddleLeft
         };
 
         var footerRight = new Label
         {
-            Text = "v1.0 // chryow",
+            Text = "v1.1 // chryow",
             Dock = DockStyle.Right,
-            Width = 120,
+            Width = 110,
             Font = EditorialTheme.Mono(8f, FontStyle.Bold),
             ForeColor = EditorialTheme.Muted,
             TextAlign = ContentAlignment.MiddleRight
@@ -246,7 +257,13 @@ internal sealed class MainForm : Form
             _dailyLedger,
             _aiClient,
             () => _settings,
-            ShowOsdStamp);
+            ShowOsdStamp,
+            OpenTagSearch);
+
+        _searchView = new NoteSearchView(
+            _noteSearchService,
+            () => _dailyLedger.NotesDirectory,
+            JumpToNoteDateAndLine);
 
         _aiDeskView = new AiDeskView(
             _aiClient,
@@ -282,6 +299,12 @@ internal sealed class MainForm : Form
             ApplyUpdatedSettings);
 
         _navToday.Click += (_, _) => SwitchToView(_todayView, _navToday);
+        _navSearch.Click += (_, _) =>
+        {
+            _todayView.FlushPendingSave();
+            SwitchToView(_searchView, _navSearch);
+            _searchView.FocusSearch();
+        };
         _navAiDesk.Click += (_, _) => SwitchToView(_aiDeskView, _navAiDesk);
         _navClipboard.Click += (_, _) =>
         {
@@ -371,10 +394,12 @@ internal sealed class MainForm : Form
     {
         // Fast tab navigation without conflicting with normal typing or editor arrow keys
         if (keyData == (Keys.Control | Keys.D1)) { SwitchToView(_todayView, _navToday); return true; }
-        if (keyData == (Keys.Control | Keys.D2)) { SwitchToView(_aiDeskView, _navAiDesk); return true; }
-        if (keyData == (Keys.Control | Keys.D3)) { _clipboardView.RefreshList(); SwitchToView(_clipboardView, _navClipboard); return true; }
-        if (keyData == (Keys.Control | Keys.D4)) { _toolsView.RefreshAll(); SwitchToView(_toolsView, _navTools); return true; }
-        if (keyData == (Keys.Control | Keys.D5)) { _settingsView.LoadFromSettings(); SwitchToView(_settingsView, _navSettings); return true; }
+        if (keyData == (Keys.Control | Keys.D2)) { OpenGlobalSearch(); return true; }
+        if (keyData == (Keys.Control | Keys.D3)) { SwitchToView(_aiDeskView, _navAiDesk); return true; }
+        if (keyData == (Keys.Control | Keys.D4)) { _clipboardView.RefreshList(); SwitchToView(_clipboardView, _navClipboard); return true; }
+        if (keyData == (Keys.Control | Keys.D5)) { _toolsView.RefreshAll(); SwitchToView(_toolsView, _navTools); return true; }
+        if (keyData == (Keys.Control | Keys.D6)) { _settingsView.LoadFromSettings(); SwitchToView(_settingsView, _navSettings); return true; }
+        if (keyData == (Keys.Control | Keys.Shift | Keys.F)) { OpenGlobalSearch(); return true; }
 
         return base.ProcessCmdKey(ref msg, keyData);
     }
@@ -447,6 +472,7 @@ internal sealed class MainForm : Form
 
         menu.Items.Add("Open Daybook", null, (_, _) => RestoreAndFocusMainWindow());
         menu.Items.Add("Quick Command Bar (Alt+Space)", null, (_, _) => ShowQuickCommandBar());
+        menu.Items.Add("Search Notes & #tags (Ctrl+Shift+F)", null, (_, _) => { RestoreAndFocusMainWindow(); OpenGlobalSearch(); });
         menu.Items.Add("Screen Eyedropper (Ctrl+Shift+C)", null, (_, _) => LaunchEyedropper());
         menu.Items.Add("Toggle Stay-Awake", null, (_, _) => _stayAwake.Toggle(StayAwakeMode.Indefinite));
         menu.Items.Add(new ToolStripSeparator());
@@ -484,6 +510,7 @@ internal sealed class MainForm : Form
         _todayView.FlushPendingSave();
 
         _navToday.Selected = activeNav == _navToday;
+        _navSearch.Selected = activeNav == _navSearch;
         _navAiDesk.Selected = activeNav == _navAiDesk;
         _navClipboard.Selected = activeNav == _navClipboard;
         _navTools.Selected = activeNav == _navTools;
@@ -508,6 +535,24 @@ internal sealed class MainForm : Form
         {
             _aiDeskView.FocusAskInput();
         }
+    }
+
+    private void OpenGlobalSearch(string? initialTag = null)
+    {
+        _todayView.FlushPendingSave();
+        SwitchToView(_searchView, _navSearch);
+        _searchView.FocusSearch(initialTag);
+    }
+
+    private void OpenTagSearch(string tag)
+    {
+        OpenGlobalSearch(tag);
+    }
+
+    private void JumpToNoteDateAndLine(DateOnly date, int lineNumber)
+    {
+        SwitchToView(_todayView, _navToday);
+        _todayView.JumpToDateAndLine(date, lineNumber);
     }
 
     private void RestoreAndFocusMainWindow()
@@ -540,6 +585,7 @@ internal sealed class MainForm : Form
         TryRegisterOne(HotkeyIdAiClipboard, _settings.HotkeyAiClipboard);
         TryRegisterOne(HotkeyIdWindowPin, _settings.HotkeyWindowPin);
         TryRegisterOne(HotkeyIdEyedropper, _settings.HotkeyEyedropper);
+        TryRegisterOne(HotkeyIdNoteSearch, string.IsNullOrWhiteSpace(_settings.HotkeyNoteSearch) ? "Ctrl+Shift+F" : _settings.HotkeyNoteSearch);
         _hotkeysRegistered = true;
     }
 
@@ -569,6 +615,7 @@ internal sealed class MainForm : Form
         _ = Win32.UnregisterHotKey(Handle, HotkeyIdAiClipboard);
         _ = Win32.UnregisterHotKey(Handle, HotkeyIdWindowPin);
         _ = Win32.UnregisterHotKey(Handle, HotkeyIdEyedropper);
+        _ = Win32.UnregisterHotKey(Handle, HotkeyIdNoteSearch);
         _hotkeysRegistered = false;
     }
 
@@ -595,6 +642,10 @@ internal sealed class MainForm : Form
             case HotkeyIdEyedropper:
                 LaunchEyedropper();
                 break;
+            case HotkeyIdNoteSearch:
+                RestoreAndFocusMainWindow();
+                OpenGlobalSearch();
+                break;
         }
     }
 
@@ -618,10 +669,22 @@ internal sealed class MainForm : Form
         {
             case QuickCommandKind.Math:
             case QuickCommandKind.Timezone:
+            case QuickCommandKind.UnitConversion:
+            case QuickCommandKind.ColorInfo:
+            case QuickCommandKind.UtilityGenerator:
                 if (!string.IsNullOrEmpty(cmd.CopyValue))
                 {
-                    CopyPlainTextSafe(cmd.CopyValue);
-                    ShowOsdStamp($"[ COPIED {cmd.CopyValue} ]");
+                    if (cmd.ExcludeFromClipboardLedger)
+                    {
+                        CopySensitivePlainText(cmd.CopyValue);
+                        ShowOsdStamp("[ COPIED SECRET (EXCLUDED) ]");
+                    }
+                    else
+                    {
+                        CopyPlainTextSafe(cmd.CopyValue);
+                        string preview = cmd.CopyValue.Length > 28 ? cmd.CopyValue[..25] + "…" : cmd.CopyValue;
+                        ShowOsdStamp($"[ COPIED {preview} ]");
+                    }
                 }
                 break;
 
@@ -668,6 +731,11 @@ internal sealed class MainForm : Form
                 SwitchToView(_todayView, _navToday);
                 break;
 
+            case QuickCommandKind.OpenSearch:
+                RestoreAndFocusMainWindow();
+                OpenGlobalSearch();
+                break;
+
             case QuickCommandKind.OpenClipboard:
                 RestoreAndFocusMainWindow();
                 _clipboardView.RefreshList();
@@ -695,6 +763,11 @@ internal sealed class MainForm : Form
 
     private void HandleClipboardUpdated()
     {
+        if (IsClipboardMarkedExcludedFromHistory())
+        {
+            return;
+        }
+
         string text = ReadSystemClipboardText();
         if (string.IsNullOrWhiteSpace(text))
         {
@@ -714,6 +787,36 @@ internal sealed class MainForm : Form
             _navClipboard.Invalidate();
             _clipboardView.RefreshList();
         }
+    }
+
+    private static bool IsClipboardMarkedExcludedFromHistory()
+    {
+        try
+        {
+            if (Clipboard.ContainsData(ClipboardFormatExcludeMonitor))
+            {
+                return true;
+            }
+
+            if (Clipboard.ContainsData(ClipboardFormatCanIncludeHistory))
+            {
+                object? val = Clipboard.GetData(ClipboardFormatCanIncludeHistory);
+                if (val is MemoryStream ms && ms.Length >= 4)
+                {
+                    byte[] buf = ms.ToArray();
+                    if (BitConverter.ToInt32(buf, 0) == 0)
+                    {
+                        return true;
+                    }
+                }
+            }
+        }
+        catch
+        {
+            // Ignore transient clipboard lock.
+        }
+
+        return false;
     }
 
     private string ReadSystemClipboardText()
@@ -751,6 +854,32 @@ internal sealed class MainForm : Form
             try
             {
                 Clipboard.SetText(text, TextDataFormat.UnicodeText);
+                return;
+            }
+            catch
+            {
+                Thread.Sleep(25);
+            }
+        }
+    }
+
+    private void CopySensitivePlainText(string secretText)
+    {
+        if (string.IsNullOrEmpty(secretText))
+        {
+            return;
+        }
+
+        _clipboardLedger.SuppressSelfCapture(secretText, TimeSpan.FromSeconds(5));
+        for (int attempt = 0; attempt < 3; attempt++)
+        {
+            try
+            {
+                var data = new DataObject();
+                data.SetText(secretText, TextDataFormat.UnicodeText);
+                data.SetData(ClipboardFormatExcludeMonitor, new MemoryStream(BitConverter.GetBytes(1)));
+                data.SetData(ClipboardFormatCanIncludeHistory, new MemoryStream(BitConverter.GetBytes(0)));
+                Clipboard.SetDataObject(data, copy: true);
                 return;
             }
             catch
@@ -859,6 +988,8 @@ internal sealed class MainForm : Form
         string previousNotesDir = _dailyLedger.NotesDirectory;
         _settings = updated;
         _settingsManager.Save(_settings);
+
+        _dailyLedger.DailyNoteTemplate = _settings.DailyNoteTemplate;
 
         string resolvedNotesDir = _settingsManager.ResolveNotesDirectory(_settings);
         if (!string.Equals(previousNotesDir, resolvedNotesDir, StringComparison.OrdinalIgnoreCase))

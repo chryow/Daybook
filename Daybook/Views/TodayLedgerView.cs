@@ -12,10 +12,13 @@ internal sealed class TodayLedgerView : UserControl
     private readonly AiClient _aiClient;
     private readonly Func<AppSettings> _getSettings;
     private readonly Action<string> _showStatusToast;
+    private readonly Action<string> _openTagSearch;
 
     private readonly ListBox _dateSidebar;
     private readonly Label _dateBanner;
     private readonly TextBox _editor;
+    private readonly EInkMarkdownPreview _markdownPreview;
+    private readonly EInkButton _previewToggleBtn;
     private readonly Label _footerStats;
     private readonly System.Windows.Forms.Timer _saveDebounceTimer;
 
@@ -26,6 +29,7 @@ internal sealed class TodayLedgerView : UserControl
     private readonly EInkButton _tidyButton;
 
     private DateOnly _currentDate;
+    private bool _isPreviewMode;
     private bool _suppressEditorChanged;
     private bool _hasUnsavedChanges;
     private int _tidySelectionStart = -1;
@@ -38,12 +42,14 @@ internal sealed class TodayLedgerView : UserControl
         DailyLedgerService ledger,
         AiClient aiClient,
         Func<AppSettings> getSettings,
-        Action<string> showStatusToast)
+        Action<string> showStatusToast,
+        Action<string> openTagSearch)
     {
         _ledger = ledger;
         _aiClient = aiClient;
         _getSettings = getSettings;
         _showStatusToast = showStatusToast;
+        _openTagSearch = openTagSearch;
 
         Dock = DockStyle.Fill;
         BackColor = EditorialTheme.Paper;
@@ -65,30 +71,37 @@ internal sealed class TodayLedgerView : UserControl
             Padding = new Padding(12, 7, 12, 7)
         };
 
-        var prevBtn = new EInkButton("◄ PREV") { Width = 74, Height = 26, Location = new Point(12, 8) };
-        var todayBtn = new EInkButton("TODAY") { Width = 66, Height = 26, Location = new Point(92, 8) };
-        var nextBtn = new EInkButton("NEXT ►") { Width = 74, Height = 26, Location = new Point(164, 8) };
+        var prevBtn = new EInkButton("◄ PREV") { Width = 68, Height = 26, Location = new Point(12, 8) };
+        var todayBtn = new EInkButton("TODAY") { Width = 60, Height = 26, Location = new Point(84, 8) };
+        var nextBtn = new EInkButton("NEXT ►") { Width = 68, Height = 26, Location = new Point(148, 8) };
 
         _dateBanner = new Label
         {
-            Font = EditorialTheme.Serif(11f, FontStyle.Bold),
+            Font = EditorialTheme.Serif(10.5f, FontStyle.Bold),
             ForeColor = EditorialTheme.Ink,
-            Location = new Point(250, 8),
-            Size = new Size(240, 26),
+            Location = new Point(226, 8),
+            Size = new Size(190, 26),
             TextAlign = ContentAlignment.MiddleLeft,
             Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
         };
 
-        var openFolderBtn = new EInkButton("OPEN FOLDER")
+        _previewToggleBtn = new EInkButton("PREVIEW")
         {
-            Width = 104,
+            Width = 78,
+            Height = 26,
+            Anchor = AnchorStyles.Top | AnchorStyles.Right
+        };
+
+        var openFolderBtn = new EInkButton("FOLDER")
+        {
+            Width = 70,
             Height = 26,
             Anchor = AnchorStyles.Top | AnchorStyles.Right
         };
 
         _tidyButton = new EInkButton("TIDY & EXTRACT")
         {
-            Width = 122,
+            Width = 116,
             Height = 26,
             IsPrimary = true,
             Anchor = AnchorStyles.Top | AnchorStyles.Right
@@ -97,13 +110,15 @@ internal sealed class TodayLedgerView : UserControl
         toolbar.Resize += (_, _) =>
         {
             _tidyButton.Location = new Point(toolbar.Width - _tidyButton.Width - 12, 8);
-            openFolderBtn.Location = new Point(_tidyButton.Left - openFolderBtn.Width - 8, 8);
-            _dateBanner.Width = Math.Max(80, openFolderBtn.Left - _dateBanner.Left - 8);
+            openFolderBtn.Location = new Point(_tidyButton.Left - openFolderBtn.Width - 6, 8);
+            _previewToggleBtn.Location = new Point(openFolderBtn.Left - _previewToggleBtn.Width - 6, 8);
+            _dateBanner.Width = Math.Max(60, _previewToggleBtn.Left - _dateBanner.Left - 8);
         };
 
         prevBtn.Click += (_, _) => NavigateToDate(_currentDate.AddDays(-1));
         todayBtn.Click += (_, _) => NavigateToDate(DateOnly.FromDateTime(DateTime.Now));
         nextBtn.Click += (_, _) => NavigateToDate(_currentDate.AddDays(1));
+        _previewToggleBtn.Click += (_, _) => TogglePreviewMode();
         openFolderBtn.Click += (_, _) => OpenNotesFolder();
         _tidyButton.Click += async (_, _) => await RunTidyAndExtractAsync();
 
@@ -111,6 +126,7 @@ internal sealed class TodayLedgerView : UserControl
         toolbar.Controls.Add(todayBtn);
         toolbar.Controls.Add(nextBtn);
         toolbar.Controls.Add(_dateBanner);
+        toolbar.Controls.Add(_previewToggleBtn);
         toolbar.Controls.Add(openFolderBtn);
         toolbar.Controls.Add(_tidyButton);
 
@@ -118,7 +134,7 @@ internal sealed class TodayLedgerView : UserControl
         var sidebarContainer = new EInkPanel
         {
             Dock = DockStyle.Left,
-            Width = 126,
+            Width = 124,
             BackColor = EditorialTheme.Surface
         };
 
@@ -161,7 +177,7 @@ internal sealed class TodayLedgerView : UserControl
         sidebarContainer.Controls.Add(new EInkRule { Dock = DockStyle.Top });
         sidebarContainer.Controls.Add(sidebarTitle);
 
-        // Editor container
+        // Editor & Rendered Preview host
         var editorArea = new EInkPanel
         {
             Dock = DockStyle.Fill,
@@ -185,7 +201,17 @@ internal sealed class TodayLedgerView : UserControl
         _editor.TextChanged += OnEditorTextChanged;
         _editor.KeyDown += OnEditorKeyDown;
 
+        _markdownPreview = new EInkMarkdownPreview
+        {
+            Dock = DockStyle.Fill,
+            Visible = false
+        };
+        _markdownPreview.ChecklistToggled += OnPreviewChecklistToggled;
+        _markdownPreview.LinkClicked += OnPreviewLinkClicked;
+        _markdownPreview.TagClicked += tag => _openTagSearch(tag);
+
         editorArea.Controls.Add(_editor);
+        editorArea.Controls.Add(_markdownPreview);
 
         // Non-destructive Tidy & Extract preview panel (docked bottom inside editor column)
         _tidyPanel = new EInkPanel
@@ -281,11 +307,11 @@ internal sealed class TodayLedgerView : UserControl
         var shortcutHint = new Label
         {
             Dock = DockStyle.Right,
-            Width = 220,
-            Font = EditorialTheme.Mono(8f, FontStyle.Regular),
+            Width = 260,
+            Font = EditorialTheme.Mono(7.8f, FontStyle.Regular),
             ForeColor = EditorialTheme.Muted,
             TextAlign = ContentAlignment.MiddleRight,
-            Text = "CTRL+ENTER TOGGLE TASK"
+            Text = "CTRL+ENTER TASK · CTRL+P PREVIEW"
         };
 
         statusBar.Controls.Add(_footerStats);
@@ -321,7 +347,12 @@ internal sealed class TodayLedgerView : UserControl
         _hasUnsavedChanges = false;
         _tidyPanel.Visible = false;
 
-        _dateBanner.Text = $"{date:yyyy-MM-dd}  ·  {date:dddd, MMM d}";
+        if (_isPreviewMode)
+        {
+            _markdownPreview.SetMarkdown(_editor.Text);
+        }
+
+        _dateBanner.Text = $"{date:yyyy-MM-dd} · {date:ddd, MMM d}";
         RefreshDateSidebar();
         UpdateChecklistFooter("SAVED");
 
@@ -329,6 +360,32 @@ internal sealed class TodayLedgerView : UserControl
         {
             _showStatusToast($"[ CARRIED OVER {note.CarriedOverCount} TASK{(note.CarriedOverCount == 1 ? "" : "S")} ]");
         }
+    }
+
+    public void JumpToDateAndLine(DateOnly date, int oneBasedLineNumber)
+    {
+        if (_isPreviewMode)
+        {
+            SetPreviewMode(false);
+        }
+
+        if (date != _currentDate)
+        {
+            NavigateToDate(date);
+        }
+
+        int lineIdx = Math.Max(0, oneBasedLineNumber - 1);
+        int charIndex = _editor.GetFirstCharIndexFromLine(lineIdx);
+        if (charIndex >= 0 && charIndex <= _editor.TextLength)
+        {
+            string[] lines = _editor.Lines;
+            int lineLen = lineIdx < lines.Length ? lines[lineIdx].Length : 0;
+            _editor.SelectionStart = charIndex;
+            _editor.SelectionLength = lineLen;
+            _editor.ScrollToCaret();
+        }
+
+        _editor.Focus();
     }
 
     public void ReloadIfShowing(DateOnly date)
@@ -345,8 +402,42 @@ internal sealed class TodayLedgerView : UserControl
         _editor.Text = note.Content.Replace("\n", Environment.NewLine);
         _editor.SelectionStart = _editor.TextLength;
         _suppressEditorChanged = false;
+
+        if (_isPreviewMode)
+        {
+            _markdownPreview.SetMarkdown(_editor.Text);
+        }
+
         UpdateChecklistFooter("SAVED");
         RefreshDateSidebar();
+    }
+
+    public void TogglePreviewMode() => SetPreviewMode(!_isPreviewMode);
+
+    public void SetPreviewMode(bool preview)
+    {
+        _isPreviewMode = preview;
+        if (_isPreviewMode)
+        {
+            FlushPendingSave();
+            _markdownPreview.SetMarkdown(_editor.Text);
+            _editor.Visible = false;
+            _markdownPreview.Visible = true;
+            _markdownPreview.BringToFront();
+            _previewToggleBtn.Text = "EDIT";
+            _previewToggleBtn.IsActive = true;
+        }
+        else
+        {
+            _markdownPreview.Visible = false;
+            _editor.Visible = true;
+            _editor.BringToFront();
+            _editor.Focus();
+            _previewToggleBtn.Text = "PREVIEW";
+            _previewToggleBtn.IsActive = false;
+        }
+
+        _previewToggleBtn.Invalidate();
     }
 
     public void FlushPendingSave()
@@ -358,7 +449,52 @@ internal sealed class TodayLedgerView : UserControl
         }
     }
 
-    public void FocusEditor() => _editor.Focus();
+    public void FocusEditor()
+    {
+        if (_isPreviewMode)
+        {
+            _markdownPreview.Focus();
+        }
+        else
+        {
+            _editor.Focus();
+        }
+    }
+
+    private void OnPreviewChecklistToggled(int zeroBasedLineIndex)
+    {
+        string normalized = _editor.Text.Replace("\r\n", "\n");
+        string updated = DailyLedgerService.ToggleChecklistAtLineIndex(normalized, zeroBasedLineIndex);
+
+        _suppressEditorChanged = true;
+        _editor.Text = updated.Replace("\n", Environment.NewLine);
+        _suppressEditorChanged = false;
+
+        SaveCurrentNoteImmediate();
+        _markdownPreview.SetMarkdown(_editor.Text);
+    }
+
+    private void OnPreviewLinkClicked(string url)
+    {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out Uri? uri) ||
+            (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+        {
+            return;
+        }
+
+        try
+        {
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = uri.AbsoluteUri,
+                UseShellExecute = true
+            });
+        }
+        catch (Exception ex)
+        {
+            _showStatusToast($"[ LINK ERROR: {ex.Message} ]");
+        }
+    }
 
     private void OnEditorTextChanged(object? sender, EventArgs e)
     {
@@ -389,6 +525,14 @@ internal sealed class TodayLedgerView : UserControl
             e.Handled = true;
             FlushPendingSave();
             _showStatusToast("[ SAVED ]");
+            return;
+        }
+
+        if (e.Control && e.KeyCode == Keys.P)
+        {
+            e.SuppressKeyPress = true;
+            e.Handled = true;
+            TogglePreviewMode();
         }
     }
 
@@ -525,12 +669,20 @@ internal sealed class TodayLedgerView : UserControl
     {
         try
         {
-            Directory.CreateDirectory(_ledger.NotesDirectory);
-            Process.Start(new ProcessStartInfo
+            string dir = Path.GetFullPath(_ledger.NotesDirectory);
+            Directory.CreateDirectory(dir);
+            if (!Directory.Exists(dir))
             {
-                FileName = _ledger.NotesDirectory,
-                UseShellExecute = true
-            });
+                return;
+            }
+
+            var psi = new ProcessStartInfo
+            {
+                FileName = "explorer.exe",
+                UseShellExecute = false
+            };
+            psi.ArgumentList.Add(dir);
+            Process.Start(psi);
         }
         catch (Exception ex)
         {
@@ -541,7 +693,7 @@ internal sealed class TodayLedgerView : UserControl
     private async Task RunTidyAndExtractAsync()
     {
         string sourceText;
-        if (_editor.SelectionLength > 0)
+        if (!_isPreviewMode && _editor.SelectionLength > 0)
         {
             _tidySelectionStart = _editor.SelectionStart;
             _tidySelectionLength = _editor.SelectionLength;
@@ -612,6 +764,11 @@ internal sealed class TodayLedgerView : UserControl
 
         _tidyPanel.Visible = false;
         SaveCurrentNoteImmediate();
+        if (_isPreviewMode)
+        {
+            _markdownPreview.SetMarkdown(_editor.Text);
+        }
+
         _showStatusToast(insertBelow ? "[ INSERTED BELOW ]" : "[ APPLIED TO NOTE ]");
     }
 

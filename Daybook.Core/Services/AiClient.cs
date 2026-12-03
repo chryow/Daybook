@@ -7,11 +7,16 @@ public sealed class AiClient
 {
     private readonly HttpClient _httpClient;
     private readonly NoteMemoryRetriever _memoryRetriever;
+    private readonly WeeklyDigestService _weeklyDigest;
 
-    public AiClient(HttpClient? httpClient = null, NoteMemoryRetriever? memoryRetriever = null)
+    public AiClient(
+        HttpClient? httpClient = null,
+        NoteMemoryRetriever? memoryRetriever = null,
+        WeeklyDigestService? weeklyDigest = null)
     {
         _httpClient = httpClient ?? new HttpClient { Timeout = TimeSpan.FromSeconds(45) };
         _memoryRetriever = memoryRetriever ?? new NoteMemoryRetriever();
+        _weeklyDigest = weeklyDigest ?? new WeeklyDigestService();
     }
 
     public Task<AiResult> TidyAndExtractAsync(AppSettings settings, string rawText, CancellationToken ct = default)
@@ -75,13 +80,50 @@ public sealed class AiClient
         return new AiResult(true, offlineText, ErrorMessage: remoteResult.ErrorMessage, IsOfflineFallback: true, OfflineMatches: matches);
     }
 
+    public async Task<AiResult> GenerateWeeklyDigestAsync(
+        AppSettings settings,
+        string notesDirectory,
+        DateOnly? referenceDate = null,
+        int days = 7,
+        CancellationToken ct = default)
+    {
+        DateOnly refDate = referenceDate ?? DateOnly.FromDateTime(DateTime.Now);
+        IReadOnlyList<DatedNoteSnapshot> notes = _weeklyDigest.CollectRecentNotes(notesDirectory, refDate, days);
+
+        if (notes.Count == 0)
+        {
+            string emptyDigest = WeeklyDigestService.BuildOfflineDigest(notes, refDate, days);
+            return new AiResult(true, emptyDigest, IsOfflineFallback: true);
+        }
+
+        if (!IsConfigured(settings, out string missingReason))
+        {
+            string offline = WeeklyDigestService.BuildOfflineDigest(notes, refDate, days, missingReason);
+            return new AiResult(true, offline, IsOfflineFallback: true);
+        }
+
+        AiPromptPair prompt = AiPromptBuilder.BuildWeeklyDigestPrompt(notes, refDate);
+        AiResult remote = await ExecutePromptAsync(settings, prompt, ct).ConfigureAwait(false);
+        if (remote.Success)
+        {
+            return remote;
+        }
+
+        string fallback = WeeklyDigestService.BuildOfflineDigest(
+            notes,
+            refDate,
+            days,
+            $"AI unreachable ({remote.ErrorMessage}); showing offline task & notes rollup.");
+        return new AiResult(true, fallback, ErrorMessage: remote.ErrorMessage, IsOfflineFallback: true);
+    }
+
     public static bool IsConfigured(AppSettings settings, out string reason)
     {
         if (settings.AiProvider == AiProvider.Gemini)
         {
             if (string.IsNullOrWhiteSpace(settings.GeminiApiKey))
             {
-                reason = "No Gemini API key configured in Settings — showing ranked local matches.";
+                reason = "No Gemini API key configured in Settings — showing offline rollup.";
                 return false;
             }
 
@@ -89,9 +131,9 @@ public sealed class AiClient
             return true;
         }
 
-        if (string.IsNullOrWhiteSpace(settings.OllamaEndpoint))
+        if (!AiPromptBuilder.TryBuildOllamaChatEndpointUrl(settings.OllamaEndpoint, out _, out string? urlError))
         {
-            reason = "No Ollama endpoint configured in Settings — showing ranked local matches.";
+            reason = urlError ?? "Invalid Ollama endpoint configured in Settings — showing offline rollup.";
             return false;
         }
 
@@ -110,12 +152,14 @@ public sealed class AiClient
         {
             if (settings.AiProvider == AiProvider.Gemini)
             {
-                string url = AiPromptBuilder.BuildGeminiEndpointUrl(settings.GeminiModel, settings.GeminiApiKey);
+                string url = AiPromptBuilder.BuildGeminiEndpointUrl(settings.GeminiModel);
                 string body = AiPromptBuilder.BuildGeminiRequestJson(prompt);
                 using var request = new HttpRequestMessage(HttpMethod.Post, url)
                 {
                     Content = new StringContent(body, Encoding.UTF8, "application/json")
                 };
+                // Pass API key in header rather than URL query string to prevent accidental URI logging.
+                request.Headers.Add("x-goog-api-key", settings.GeminiApiKey.Trim());
 
                 using HttpResponseMessage response = await _httpClient.SendAsync(request, ct).ConfigureAwait(false);
                 string json = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
@@ -131,7 +175,11 @@ public sealed class AiClient
             }
             else
             {
-                string url = AiPromptBuilder.BuildOllamaChatEndpointUrl(settings.OllamaEndpoint);
+                if (!AiPromptBuilder.TryBuildOllamaChatEndpointUrl(settings.OllamaEndpoint, out string url, out string? urlErr))
+                {
+                    return new AiResult(false, string.Empty, urlErr);
+                }
+
                 string body = AiPromptBuilder.BuildOllamaRequestJson(settings.OllamaModel, prompt);
                 using var request = new HttpRequestMessage(HttpMethod.Post, url)
                 {

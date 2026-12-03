@@ -75,10 +75,37 @@ public static class AiPromptBuilder
         return new AiPromptPair(systemPrompt, sb.ToString().TrimEnd());
     }
 
-    public static string BuildGeminiEndpointUrl(string model, string apiKey)
+    public static AiPromptPair BuildWeeklyDigestPrompt(IReadOnlyList<DatedNoteSnapshot> notes, DateOnly referenceDate)
+    {
+        const string systemPrompt =
+            "You are Daybook, an editorial personal desk assistant. " +
+            "Synthesize the user's last 7 days of daily notes into a concise Friday status report / weekly standup summary in plain Markdown. " +
+            "Structure with three crisp sections: '## Completed', '## In Progress / Open', and '## Key Decisions & Highlights'. " +
+            "Cite exact dates like [2026-11-28] for concrete milestones. Never invent facts not present in the notes.";
+
+        DateOnly startDate = referenceDate.AddDays(-6);
+        var sb = new StringBuilder();
+        sb.AppendLine($"Daily notes from {startDate:yyyy-MM-dd} to {referenceDate:yyyy-MM-dd}:");
+        sb.AppendLine();
+
+        foreach (DatedNoteSnapshot note in notes)
+        {
+            sb.AppendLine($"### [{note.Date:yyyy-MM-dd}]");
+            sb.AppendLine(note.Content.Trim());
+            sb.AppendLine();
+        }
+
+        return new AiPromptPair(systemPrompt, sb.ToString().TrimEnd());
+    }
+
+    /// <summary>
+    /// Builds the Gemini REST endpoint without embedding the API key in the query string
+    /// (the key is passed via the x-goog-api-key HTTP header).
+    /// </summary>
+    public static string BuildGeminiEndpointUrl(string model)
     {
         string cleanModel = string.IsNullOrWhiteSpace(model) ? "gemini-2.5-flash" : model.Trim();
-        return $"https://generativelanguage.googleapis.com/v1beta/models/{Uri.EscapeDataString(cleanModel)}:generateContent?key={Uri.EscapeDataString(apiKey.Trim())}";
+        return $"https://generativelanguage.googleapis.com/v1beta/models/{Uri.EscapeDataString(cleanModel)}:generateContent";
     }
 
     public static string BuildGeminiRequestJson(AiPromptPair prompt)
@@ -106,12 +133,31 @@ public static class AiPromptBuilder
         return JsonSerializer.Serialize(payload);
     }
 
-    public static string BuildOllamaChatEndpointUrl(string baseUrl)
+    public static bool TryBuildOllamaChatEndpointUrl(string baseUrl, out string endpointUrl, out string? error)
     {
+        endpointUrl = string.Empty;
+        error = null;
+
         string trimmed = string.IsNullOrWhiteSpace(baseUrl)
             ? "http://localhost:11434"
             : baseUrl.Trim().TrimEnd('/');
-        return $"{trimmed}/api/chat";
+
+        if (!Uri.TryCreate(trimmed, UriKind.Absolute, out Uri? uri) ||
+            (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+        {
+            error = "Ollama endpoint must be a valid http:// or https:// URL.";
+            return false;
+        }
+
+        endpointUrl = $"{trimmed}/api/chat";
+        return true;
+    }
+
+    public static string BuildOllamaChatEndpointUrl(string baseUrl)
+    {
+        return TryBuildOllamaChatEndpointUrl(baseUrl, out string url, out _)
+            ? url
+            : "http://localhost:11434/api/chat";
     }
 
     public static string BuildOllamaRequestJson(string model, AiPromptPair prompt)

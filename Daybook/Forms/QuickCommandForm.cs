@@ -24,7 +24,7 @@ internal sealed class QuickCommandForm : Form
         DoubleBuffered = true;
         KeyPreview = true;
         BackColor = EditorialTheme.Paper;
-        Width = 600;
+        Width = 620;
         Height = 356;
 
         // Position centered near upper-third of the active monitor
@@ -56,9 +56,9 @@ internal sealed class QuickCommandForm : Form
             BorderStyle = BorderStyle.None,
             BackColor = EditorialTheme.Paper,
             ForeColor = EditorialTheme.Ink,
-            Font = EditorialTheme.Mono(11f, FontStyle.Regular),
+            Font = EditorialTheme.Mono(10.5f, FontStyle.Regular),
             Dock = DockStyle.Fill,
-            PlaceholderText = "Math (15% of 240), timezone (7pm PST to WIB), > note, timer 25m, or command..."
+            PlaceholderText = "Math, units (12 km to mi), timezone, #HEX, uuid, pass 20, ts, > note, timer 25m..."
         };
         _inputBox.TextChanged += (_, _) => RefreshSuggestions();
 
@@ -97,8 +97,8 @@ internal sealed class QuickCommandForm : Form
             Height = 26,
             BackColor = EditorialTheme.Surface,
             ForeColor = EditorialTheme.Muted,
-            Font = EditorialTheme.Mono(8f, FontStyle.Regular),
-            Text = "  ENTER EXECUTE / COPY  ·  ↑↓ NAVIGATE  ·  > CAPTURE  ·  + TASK  ·  ESC CLOSE",
+            Font = EditorialTheme.Mono(7.8f, FontStyle.Regular),
+            Text = "  ENTER COPY / RUN  ·  UNITS  ·  #HEX  ·  UUID / PASS / TS  ·  > NOTE  ·  ESC CLOSE",
             TextAlign = ContentAlignment.MiddleLeft
         };
 
@@ -196,36 +196,65 @@ internal sealed class QuickCommandForm : Form
             e.Graphics.FillRectangle(stamp, e.Bounds.Left, e.Bounds.Top, 3, e.Bounds.Height);
         }
 
-        string tag = item.Kind switch
-        {
-            QuickCommandKind.Math => "MATH",
-            QuickCommandKind.Timezone => "TIME",
-            QuickCommandKind.QuickCapture => item.CaptureAsTask ? "TASK" : "NOTE",
-            QuickCommandKind.StartTimer or QuickCommandKind.StopTimer => "TIMER",
-            _ => "CMD"
-        };
-
         var tagRect = new Rectangle(e.Bounds.Left + 12, e.Bounds.Top + 13, 46, 18);
-        using var tagBg = new SolidBrush(selected ? EditorialTheme.AccentTint : EditorialTheme.Surface);
-        using var tagBorder = new Pen(selected ? EditorialTheme.Accent : EditorialTheme.Hairline, 1f);
-        e.Graphics.FillRectangle(tagBg, tagRect);
-        e.Graphics.DrawRectangle(tagBorder, tagRect);
 
-        using var tagFont = EditorialTheme.Mono(7.5f, FontStyle.Bold);
-        TextRenderer.DrawText(
-            e.Graphics,
-            tag,
-            tagFont,
-            tagRect,
-            selected ? EditorialTheme.Accent : EditorialTheme.Muted,
-            TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+        if (!string.IsNullOrEmpty(item.ColorSwatchHex))
+        {
+            Color swatchColor = EditorialTheme.Accent;
+            try
+            {
+                swatchColor = ColorTranslator.FromHtml(item.ColorSwatchHex);
+            }
+            catch
+            {
+                // Fallback safely.
+            }
+
+            using var swatchBrush = new SolidBrush(swatchColor);
+            using var inkPen = new Pen(EditorialTheme.Ink, 1f);
+            e.Graphics.FillRectangle(swatchBrush, tagRect);
+            e.Graphics.DrawRectangle(inkPen, tagRect);
+        }
+        else
+        {
+            string tag = item.Kind switch
+            {
+                QuickCommandKind.Math => "MATH",
+                QuickCommandKind.Timezone => "TIME",
+                QuickCommandKind.UnitConversion => "UNIT",
+                QuickCommandKind.UtilityGenerator => "GEN",
+                QuickCommandKind.ColorInfo => "HEX",
+                QuickCommandKind.QuickCapture => item.CaptureAsTask ? "TASK" : "NOTE",
+                QuickCommandKind.StartTimer or QuickCommandKind.StopTimer => "TIMER",
+                _ => "CMD"
+            };
+
+            using var tagBg = new SolidBrush(selected ? EditorialTheme.AccentTint : EditorialTheme.Surface);
+            using var tagBorder = new Pen(selected ? EditorialTheme.Accent : EditorialTheme.Hairline, 1f);
+            e.Graphics.FillRectangle(tagBg, tagRect);
+            e.Graphics.DrawRectangle(tagBorder, tagRect);
+
+            using var tagFont = EditorialTheme.Mono(7.5f, FontStyle.Bold);
+            TextRenderer.DrawText(
+                e.Graphics,
+                tag,
+                tagFont,
+                tagRect,
+                selected ? EditorialTheme.Accent : EditorialTheme.Muted,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+        }
 
         var titleRect = new Rectangle(e.Bounds.Left + 68, e.Bounds.Top + 5, e.Bounds.Width - 80, 20);
         var subRect = new Rectangle(e.Bounds.Left + 68, e.Bounds.Top + 25, e.Bounds.Width - 80, 16);
 
-        bool isLiveResult = item.Kind is QuickCommandKind.Math or QuickCommandKind.Timezone;
-        using var titleFont = EditorialTheme.Mono(isLiveResult ? 10f : 9.2f, FontStyle.Bold);
-        using var subFont = EditorialTheme.Mono(8f, FontStyle.Regular);
+        bool isLiveResult = item.Kind is QuickCommandKind.Math
+            or QuickCommandKind.Timezone
+            or QuickCommandKind.UnitConversion
+            or QuickCommandKind.UtilityGenerator
+            or QuickCommandKind.ColorInfo;
+
+        using var titleFont = EditorialTheme.Mono(isLiveResult ? 9.6f : 9.2f, FontStyle.Bold);
+        using var subFont = EditorialTheme.Mono(7.8f, FontStyle.Regular);
 
         TextRenderer.DrawText(
             e.Graphics,

@@ -11,7 +11,9 @@ public sealed partial class DailyLedgerService
 
     public string NotesDirectory { get; private set; }
 
-    public DailyLedgerService(string notesDirectory)
+    public string DailyNoteTemplate { get; set; }
+
+    public DailyLedgerService(string notesDirectory, string? dailyNoteTemplate = null)
     {
         if (string.IsNullOrWhiteSpace(notesDirectory))
         {
@@ -19,6 +21,7 @@ public sealed partial class DailyLedgerService
         }
 
         NotesDirectory = notesDirectory;
+        DailyNoteTemplate = dailyNoteTemplate ?? string.Empty;
         Directory.CreateDirectory(NotesDirectory);
     }
 
@@ -38,10 +41,10 @@ public sealed partial class DailyLedgerService
 
     /// <summary>
     /// Opens an existing daily note or creates it for the very first time, rolling over unchecked
-    /// Markdown tasks (- [ ] ...) from the most recent previous daily note. Strictly idempotent
-    /// when reopening an already-created note.
+    /// Markdown tasks (- [ ] ...) from the most recent previous daily note and applying any configured
+    /// starter template. Strictly idempotent when reopening an already-created note.
     /// </summary>
-    public DailyNote OpenOrCreateNote(DateOnly date)
+    public DailyNote OpenOrCreateNote(DateOnly date, string? templateOverride = null)
     {
         Directory.CreateDirectory(NotesDirectory);
         string path = GetNoteFilePath(date);
@@ -53,7 +56,8 @@ public sealed partial class DailyLedgerService
         }
 
         IReadOnlyList<string> rolledTasks = ExtractUncheckedTasksFromMostRecentPreviousNote(date);
-        string initialContent = BuildInitialNoteContent(date, rolledTasks);
+        string effectiveTemplate = templateOverride ?? DailyNoteTemplate;
+        string initialContent = BuildInitialNoteContent(date, rolledTasks, effectiveTemplate);
         SaveNote(date, initialContent);
 
         return new DailyNote(date, path, initialContent, WasNewlyCreated: true, CarriedOverCount: rolledTasks.Count);
@@ -255,7 +259,34 @@ public sealed partial class DailyLedgerService
         return new ChecklistToggleResult(updated, newCaret, Changed: !string.Equals(line, replacement, StringComparison.Ordinal));
     }
 
-    private static string BuildInitialNoteContent(DateOnly date, IReadOnlyList<string> carriedOverTasks)
+    public static string ToggleChecklistAtLineIndex(string markdown, int zeroBasedLineIndex)
+    {
+        string normalized = NormalizeLineEndings(markdown ?? string.Empty);
+        string[] lines = normalized.Split('\n');
+        if (zeroBasedLineIndex < 0 || zeroBasedLineIndex >= lines.Length)
+        {
+            return normalized;
+        }
+
+        string line = lines[zeroBasedLineIndex];
+        Match uncheckedMatch = UncheckedTaskPrefixRegex().Match(line);
+        if (uncheckedMatch.Success)
+        {
+            lines[zeroBasedLineIndex] = uncheckedMatch.Groups[1].Value + "- [x]" + line[uncheckedMatch.Length..];
+        }
+        else
+        {
+            Match checkedMatch = CheckedTaskPrefixRegex().Match(line);
+            if (checkedMatch.Success)
+            {
+                lines[zeroBasedLineIndex] = checkedMatch.Groups[1].Value + "- [ ]" + line[checkedMatch.Length..];
+            }
+        }
+
+        return string.Join('\n', lines);
+    }
+
+    private static string BuildInitialNoteContent(DateOnly date, IReadOnlyList<string> carriedOverTasks, string? dailyNoteTemplate)
     {
         var sb = new StringBuilder();
         sb.Append("# ")
@@ -276,7 +307,19 @@ public sealed partial class DailyLedgerService
             sb.Append('\n');
         }
 
-        sb.Append("## Notes\n");
+        if (!string.IsNullOrWhiteSpace(dailyNoteTemplate))
+        {
+            string rendered = NormalizeLineEndings(dailyNoteTemplate)
+                .Replace("{{date}}", date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), StringComparison.OrdinalIgnoreCase)
+                .Replace("{{day}}", date.ToString("dddd, MMM d", CultureInfo.InvariantCulture), StringComparison.OrdinalIgnoreCase)
+                .TrimEnd('\n');
+            sb.Append(rendered).Append('\n');
+        }
+        else
+        {
+            sb.Append("## Notes\n");
+        }
+
         return sb.ToString();
     }
 
