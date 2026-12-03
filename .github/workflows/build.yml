@@ -1,0 +1,86 @@
+name: Build & Release Daybook
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup .NET 8 SDK
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Restore dependencies
+        run: dotnet restore Daybook.sln
+
+      - name: Build solution
+        run: dotnet build Daybook.sln -c Release --no-restore
+
+      - name: Run unit tests
+        run: dotnet test Daybook.Tests/Daybook.Tests.csproj -c Release --no-build --verbosity normal
+
+      - name: Publish self-contained single-file win-x64 executable
+        run: |
+          dotnet publish Daybook/Daybook.csproj `
+            -c Release `
+            -r win-x64 `
+            --self-contained true `
+            -p:PublishSingleFile=true `
+            -p:IncludeNativeLibrariesForSelfExtract=true `
+            -p:EnableCompressionInSingleFile=true `
+            -p:DebugType=None `
+            -p:DebugSymbols=false `
+            -o publish/win-x64
+
+      - name: Package executable and generate SHA256SUMS.txt
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item "publish/win-x64/Daybook.exe" "dist/Daybook-win-x64.exe"
+          $hash = (Get-FileHash "dist/Daybook-win-x64.exe" -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  Daybook-win-x64.exe" | Out-File -FilePath "dist/SHA256SUMS.txt" -Encoding ascii -NoNewline
+          Get-Content "dist/SHA256SUMS.txt"
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Daybook-win-x64
+          path: |
+            dist/Daybook-win-x64.exe
+            dist/SHA256SUMS.txt
+
+  release:
+    needs: build-and-test
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download build artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: Daybook-win-x64
+          path: dist
+
+      - name: Attach assets to GitHub Release on v* tags
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
+        with:
+          files: |
+            dist/Daybook-win-x64.exe
+            dist/SHA256SUMS.txt
+          generate_release_notes: true
