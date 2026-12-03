@@ -669,19 +669,12 @@ internal sealed class TodayLedgerView : UserControl
     {
         try
         {
-            string dir = Path.GetFullPath(_ledger.NotesDirectory);
-            Directory.CreateDirectory(dir);
-            if (!Directory.Exists(dir))
+            if (!SafeFolderLauncher.TryBuildExplorerStartInfo(_ledger.NotesDirectory, out ProcessStartInfo? psi, out string? error, createIfMissing: true) || psi is null)
             {
+                MessageBox.Show(this, $"Could not open folder:\n{error}", "Daybook", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
 
-            var psi = new ProcessStartInfo
-            {
-                FileName = "explorer.exe",
-                UseShellExecute = false
-            };
-            psi.ArgumentList.Add(dir);
             Process.Start(psi);
         }
         catch (Exception ex)

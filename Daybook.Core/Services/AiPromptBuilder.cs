@@ -153,6 +153,24 @@ public static class AiPromptBuilder
         return true;
     }
 
+    /// <summary>
+    /// Returns true if the URL uses plain HTTP to a non-loopback host (notes would traverse the network unencrypted).
+    /// </summary>
+    public static bool IsInsecureRemoteOllamaEndpoint(string? baseUrl)
+    {
+        if (string.IsNullOrWhiteSpace(baseUrl))
+        {
+            return false;
+        }
+
+        if (!Uri.TryCreate(baseUrl.Trim(), UriKind.Absolute, out Uri? uri))
+        {
+            return false;
+        }
+
+        return uri.Scheme == Uri.UriSchemeHttp && !uri.IsLoopback;
+    }
+
     public static string BuildOllamaChatEndpointUrl(string baseUrl)
     {
         return TryBuildOllamaChatEndpointUrl(baseUrl, out string url, out _)

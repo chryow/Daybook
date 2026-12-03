@@ -280,6 +280,7 @@ internal sealed class MainForm : Form
             CopyPlainTextSafe,
             AppendTextToToday,
             ShowOsdStamp);
+        _clipboardView.PauseStateChanged += _ => UpdateClipboardNavBadge();
 
         _toolsView = new ToolsView(
             _timerState,
@@ -475,6 +476,13 @@ internal sealed class MainForm : Form
         menu.Items.Add("Search Notes & #tags (Ctrl+Shift+F)", null, (_, _) => { RestoreAndFocusMainWindow(); OpenGlobalSearch(); });
         menu.Items.Add("Screen Eyedropper (Ctrl+Shift+C)", null, (_, _) => LaunchEyedropper());
         menu.Items.Add("Toggle Stay-Awake", null, (_, _) => _stayAwake.Toggle(StayAwakeMode.Indefinite));
+        menu.Items.Add("Pause / Resume Clipboard Ledger", null, (_, _) =>
+        {
+            bool paused = _clipboardLedger.TogglePaused();
+            _clipboardView.UpdatePauseVisuals();
+            UpdateClipboardNavBadge();
+            ShowOsdStamp(paused ? "[ CLIPBOARD LEDGER PAUSED ]" : "[ CLIPBOARD LEDGER ACTIVE ]");
+        });
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Exit Daybook", null, (_, _) => ExitApplication());
 
@@ -763,7 +771,7 @@ internal sealed class MainForm : Form
 
     private void HandleClipboardUpdated()
     {
-        if (IsClipboardMarkedExcludedFromHistory())
+        if (_clipboardLedger.IsPaused || IsClipboardMarkedExcludedFromHistory())
         {
             return;
         }
@@ -783,10 +791,17 @@ internal sealed class MainForm : Form
         if (recorded is not null)
         {
             PersistClipboardLedger();
-            _navClipboard.BadgeText = _clipboardLedger.Entries.Count.ToString();
-            _navClipboard.Invalidate();
+            UpdateClipboardNavBadge();
             _clipboardView.RefreshList();
         }
+    }
+
+    private void UpdateClipboardNavBadge()
+    {
+        _navClipboard.BadgeText = _clipboardLedger.IsPaused
+            ? "PAUSED"
+            : (_clipboardLedger.Entries.Count > 0 ? _clipboardLedger.Entries.Count.ToString() : string.Empty);
+        _navClipboard.Invalidate();
     }
 
     private static bool IsClipboardMarkedExcludedFromHistory()

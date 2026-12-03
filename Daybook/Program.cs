@@ -24,7 +24,7 @@ internal static class Program
             return;
         }
 
-        var settingsManager = new SettingsManager();
+        var settingsManager = new SettingsManager(secretProtector: new DpapiSecretProtector());
         var logger = new RollingLogger(settingsManager.LogsDirectory);
 
         Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);

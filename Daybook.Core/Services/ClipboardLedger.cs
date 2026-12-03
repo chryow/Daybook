@@ -20,11 +20,21 @@ public sealed class ClipboardLedger
 
     public int MaxEntries { get; }
 
+    public bool IsPaused { get; private set; }
+
     public IReadOnlyList<ClipboardEntry> Entries => _entries;
 
     public ClipboardLedger(int maxEntries = DefaultMaxEntries)
     {
         MaxEntries = Math.Max(1, maxEntries);
+    }
+
+    public void SetPaused(bool paused) => IsPaused = paused;
+
+    public bool TogglePaused()
+    {
+        IsPaused = !IsPaused;
+        return IsPaused;
     }
 
     /// <summary>
@@ -61,13 +71,13 @@ public sealed class ClipboardLedger
     }
 
     /// <summary>
-    /// Records a clipboard text entry. Identical entries are deduplicated by bumping to the top
-    /// (preserving pin state). Enforces MaxEntries by evicting the oldest unpinned items while
-    /// never evicting pinned items.
+    /// Records a clipboard text entry unless the ledger is currently paused.
+    /// Identical entries are deduplicated by bumping to the top (preserving pin state).
+    /// Enforces MaxEntries by evicting the oldest unpinned items while never evicting pinned items.
     /// </summary>
     public ClipboardEntry? Record(string? text, DateTimeOffset? timestampUtc = null)
     {
-        if (string.IsNullOrWhiteSpace(text))
+        if (IsPaused || string.IsNullOrWhiteSpace(text))
         {
             return null;
         }

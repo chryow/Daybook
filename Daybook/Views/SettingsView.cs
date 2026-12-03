@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using Daybook.Controls;
 using Daybook.Core.Models;
+using Daybook.Core.Services;
 using Daybook.Native;
 using Daybook.Theme;
 
@@ -120,28 +121,7 @@ internal sealed class SettingsView : UserControl
                 _notesFolderInput.Input.Text = dialog.SelectedPath;
             }
         };
-        openBtn.Click += (_, _) =>
-        {
-            try
-            {
-                string dir = _notesFolderInput.Input.Text.Trim();
-                if (!string.IsNullOrEmpty(dir))
-                {
-                    string full = Path.GetFullPath(dir);
-                    Directory.CreateDirectory(full);
-                    if (Directory.Exists(full))
-                    {
-                        var psi = new ProcessStartInfo { FileName = "explorer.exe", UseShellExecute = false };
-                        psi.ArgumentList.Add(full);
-                        Process.Start(psi);
-                    }
-                }
-            }
-            catch
-            {
-                // Ignore shell errors cleanly.
-            }
-        };
+        openBtn.Click += (_, _) => OpenConfiguredNotesFolder();
         content.Controls.Add(_notesFolderInput);
         content.Controls.Add(browseBtn);
         content.Controls.Add(openBtn);
@@ -253,6 +233,13 @@ internal sealed class SettingsView : UserControl
         updated.OllamaEndpoint = string.IsNullOrWhiteSpace(_ollamaEndpointInput.Input.Text)
             ? "http://localhost:11434"
             : _ollamaEndpointInput.Input.Text.Trim();
+
+        if (!AiPromptBuilder.TryBuildOllamaChatEndpointUrl(updated.OllamaEndpoint, out _, out string? ollamaError))
+        {
+            _statusLabel.Text = ollamaError ?? "Ollama URL must start with http:// or https://";
+            return;
+        }
+
         updated.OllamaModel = string.IsNullOrWhiteSpace(_ollamaModelInput.Input.Text)
             ? "llama3.2"
             : _ollamaModelInput.Input.Text.Trim();
@@ -268,7 +255,27 @@ internal sealed class SettingsView : UserControl
 
         _ = StartupManager.SetEnabled(updated.StartWithWindows);
         _onSaveSettings(updated);
-        _statusLabel.Text = "SAVED · TEMPLATE, HOTKEYS & PREFERENCES UPDATED";
+        _statusLabel.Text = AiPromptBuilder.IsInsecureRemoteOllamaEndpoint(updated.OllamaEndpoint)
+            ? "SAVED · WARNING: REMOTE OLLAMA USES PLAIN HTTP"
+            : "SAVED · KEY ENCRYPTED (DPAPI) & PREFERENCES UPDATED";
+    }
+
+    private void OpenConfiguredNotesFolder()
+    {
+        try
+        {
+            if (!SafeFolderLauncher.TryBuildExplorerStartInfo(_notesFolderInput.Input.Text, out ProcessStartInfo? psi, out string? error, createIfMissing: true) || psi is null)
+            {
+                _statusLabel.Text = error ?? "Invalid notes directory path.";
+                return;
+            }
+
+            Process.Start(psi);
+        }
+        catch
+        {
+            // Ignore shell errors cleanly.
+        }
     }
 
     private static void AddSectionHeader(Control parent, string title, ref int y)

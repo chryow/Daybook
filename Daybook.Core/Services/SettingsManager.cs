@@ -16,13 +16,17 @@ public sealed class SettingsManager
         Converters = { new JsonStringEnumConverter() }
     };
 
+    private readonly ISecretProtector _secretProtector;
+
     public string AppDataDirectory { get; }
     public string SettingsFilePath { get; }
     public string ClipboardFilePath { get; }
     public string LogsDirectory { get; }
 
-    public SettingsManager(string? appDataDirectory = null)
+    public SettingsManager(string? appDataDirectory = null, ISecretProtector? secretProtector = null)
     {
+        _secretProtector = secretProtector ?? PassThroughSecretProtector.Instance;
+
         AppDataDirectory = string.IsNullOrWhiteSpace(appDataDirectory)
             ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Daybook")
             : appDataDirectory;
@@ -56,6 +60,26 @@ public sealed class SettingsManager
             string json = File.ReadAllText(SettingsFilePath, Encoding.UTF8);
             var loaded = JsonSerializer.Deserialize<AppSettings>(json, JsonOptions) ?? CreateDefaults();
             Normalize(loaded);
+
+            bool shouldMigratePlaintextSecret = false;
+            if (!string.IsNullOrWhiteSpace(loaded.GeminiApiKey))
+            {
+                bool wasProtected = _secretProtector.IsProtected(loaded.GeminiApiKey);
+                loaded.GeminiApiKey = _secretProtector.Unprotect(loaded.GeminiApiKey);
+
+                // Transparently upgrade legacy plaintext API keys on disk to protected ciphertext.
+                if (!wasProtected && !string.IsNullOrWhiteSpace(loaded.GeminiApiKey) &&
+                    _secretProtector is not PassThroughSecretProtector)
+                {
+                    shouldMigratePlaintextSecret = true;
+                }
+            }
+
+            if (shouldMigratePlaintextSecret)
+            {
+                Save(loaded);
+            }
+
             return loaded;
         }
         catch
@@ -69,8 +93,16 @@ public sealed class SettingsManager
         ArgumentNullException.ThrowIfNull(settings);
         Normalize(settings);
 
+        // Encrypt sensitive fields on a clone so the caller's in-memory AppSettings retains plaintext for live use.
+        AppSettings toPersist = settings.Clone();
+        if (!string.IsNullOrWhiteSpace(toPersist.GeminiApiKey) &&
+            !_secretProtector.IsProtected(toPersist.GeminiApiKey))
+        {
+            toPersist.GeminiApiKey = _secretProtector.Protect(toPersist.GeminiApiKey);
+        }
+
         Directory.CreateDirectory(AppDataDirectory);
-        string json = JsonSerializer.Serialize(settings, JsonOptions);
+        string json = JsonSerializer.Serialize(toPersist, JsonOptions);
         string tempPath = SettingsFilePath + ".tmp";
         File.WriteAllText(tempPath, json, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
         File.Move(tempPath, SettingsFilePath, overwrite: true);

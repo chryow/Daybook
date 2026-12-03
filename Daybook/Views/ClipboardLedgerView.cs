@@ -15,6 +15,7 @@ internal sealed class ClipboardLedgerView : UserControl
 
     private readonly EInkInputFrame _searchInput;
     private readonly Label _countLabel;
+    private readonly EInkButton _pauseBtn;
     private readonly ListBox _entriesList;
     private readonly TextBox _previewBox;
     private readonly EInkButton _pinBtn;
@@ -23,6 +24,8 @@ internal sealed class ClipboardLedgerView : UserControl
     private readonly EInkButton _deleteBtn;
 
     private List<ClipboardEntry> _visibleEntries = new();
+
+    public event Action<bool>? PauseStateChanged;
 
     public ClipboardLedgerView(
         ClipboardLedger ledger,
@@ -53,7 +56,7 @@ internal sealed class ClipboardLedgerView : UserControl
         var clearBtn = new EInkButton("CLEAR UNPINNED")
         {
             Dock = DockStyle.Right,
-            Width = 128,
+            Width = 120,
             Height = 28
         };
         clearBtn.Click += (_, _) =>
@@ -64,11 +67,27 @@ internal sealed class ClipboardLedgerView : UserControl
             _showToast(removed > 0 ? $"[ CLEARED {removed} UNPINNED ]" : "[ NO UNPINNED ITEMS ]");
         };
 
+        var topGap = new Panel { Dock = DockStyle.Right, Width = 6, BackColor = EditorialTheme.Paper };
+
+        _pauseBtn = new EInkButton("PAUSE LEDGER")
+        {
+            Dock = DockStyle.Right,
+            Width = 114,
+            Height = 28
+        };
+        _pauseBtn.Click += (_, _) =>
+        {
+            bool paused = _ledger.TogglePaused();
+            UpdatePauseVisuals();
+            PauseStateChanged?.Invoke(paused);
+            _showToast(paused ? "[ CLIPBOARD LEDGER PAUSED ]" : "[ CLIPBOARD LEDGER ACTIVE ]");
+        };
+
         _countLabel = new Label
         {
             Dock = DockStyle.Right,
-            Width = 160,
-            Font = EditorialTheme.Mono(8.2f, FontStyle.Bold),
+            Width = 152,
+            Font = EditorialTheme.Mono(8f, FontStyle.Bold),
             ForeColor = EditorialTheme.Muted,
             TextAlign = ContentAlignment.MiddleRight,
             Padding = new Padding(0, 0, 10, 0)
@@ -83,6 +102,8 @@ internal sealed class ClipboardLedgerView : UserControl
 
         topBar.Controls.Add(_searchInput);
         topBar.Controls.Add(_countLabel);
+        topBar.Controls.Add(_pauseBtn);
+        topBar.Controls.Add(topGap);
         topBar.Controls.Add(clearBtn);
 
         var gapTop = new Panel { Dock = DockStyle.Top, Height = 10, BackColor = EditorialTheme.Paper };
@@ -233,7 +254,7 @@ internal sealed class ClipboardLedgerView : UserControl
             .ThenByDescending(e => e.TimestampUtc)
             .ToList();
 
-        _countLabel.Text = $"{_ledger.Entries.Count} / {_ledger.MaxEntries}  ·  {_ledger.PinnedCount} PINNED";
+        UpdatePauseVisuals();
 
         _entriesList.BeginUpdate();
         _entriesList.Items.Clear();
@@ -250,6 +271,19 @@ internal sealed class ClipboardLedgerView : UserControl
         _entriesList.EndUpdate();
 
         UpdatePreviewAndButtons();
+    }
+
+    public void UpdatePauseVisuals()
+    {
+        bool paused = _ledger.IsPaused;
+        _pauseBtn.Text = paused ? "RESUME LEDGER" : "PAUSE LEDGER";
+        _pauseBtn.IsActive = paused;
+        _pauseBtn.Invalidate();
+
+        _countLabel.Text = paused
+            ? $"PAUSED · {_ledger.Entries.Count}/{_ledger.MaxEntries}"
+            : $"{_ledger.Entries.Count} / {_ledger.MaxEntries} · {_ledger.PinnedCount} PIN";
+        _countLabel.ForeColor = paused ? EditorialTheme.Accent : EditorialTheme.Muted;
     }
 
     private ClipboardEntry? GetSelectedEntry()
