@@ -8,6 +8,24 @@ internal static class IconFactory
 {
     public static Icon CreateAppIcon()
     {
+        // Prefer the embedded executable icon (Assets\daybook.ico) so taskbar, tray, and Explorer match 100%.
+        try
+        {
+            string? exePath = Environment.ProcessPath;
+            if (!string.IsNullOrWhiteSpace(exePath) && File.Exists(exePath))
+            {
+                using Icon? associated = Icon.ExtractAssociatedIcon(exePath);
+                if (associated is not null)
+                {
+                    return (Icon)associated.Clone();
+                }
+            }
+        }
+        catch
+        {
+            // Fall through to synthesized icon.
+        }
+
         using var bmp = new Bitmap(32, 32);
         using (var g = Graphics.FromImage(bmp))
         {

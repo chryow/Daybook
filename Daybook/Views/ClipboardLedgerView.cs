@@ -40,6 +40,8 @@ internal sealed class ClipboardLedgerView : UserControl
         _appendToToday = appendToToday;
         _showToast = showToast;
 
+        AutoScaleDimensions = new SizeF(96F, 96F);
+        AutoScaleMode = AutoScaleMode.Dpi;
         Dock = DockStyle.Fill;
         BackColor = EditorialTheme.Paper;
         DoubleBuffered = true;

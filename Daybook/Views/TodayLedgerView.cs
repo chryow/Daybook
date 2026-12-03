@@ -51,6 +51,8 @@ internal sealed class TodayLedgerView : UserControl
         _showStatusToast = showStatusToast;
         _openTagSearch = openTagSearch;
 
+        AutoScaleDimensions = new SizeF(96F, 96F);
+        AutoScaleMode = AutoScaleMode.Dpi;
         Dock = DockStyle.Fill;
         BackColor = EditorialTheme.Paper;
         DoubleBuffered = true;

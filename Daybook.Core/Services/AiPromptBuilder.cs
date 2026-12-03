@@ -178,6 +178,46 @@ public static class AiPromptBuilder
             : "http://localhost:11434/api/chat";
     }
 
+    public static bool TryBuildOllamaTagsEndpointUrl(string baseUrl, out string endpointUrl, out string? error)
+    {
+        endpointUrl = string.Empty;
+        if (!TryBuildOllamaChatEndpointUrl(baseUrl, out string chatUrl, out error))
+        {
+            return false;
+        }
+
+        endpointUrl = chatUrl[..^"/api/chat".Length] + "/api/tags";
+        return true;
+    }
+
+    public static IReadOnlyList<string> ParseOllamaInstalledModels(string json)
+    {
+        var models = new List<string>();
+        try
+        {
+            JsonNode? root = JsonNode.Parse(json);
+            if (root?["models"] is not JsonArray arr)
+            {
+                return models;
+            }
+
+            foreach (JsonNode? item in arr)
+            {
+                string? name = item?["name"]?.GetValue<string>();
+                if (!string.IsNullOrWhiteSpace(name))
+                {
+                    models.Add(name.Trim());
+                }
+            }
+        }
+        catch
+        {
+            // Return empty list on malformed JSON.
+        }
+
+        return models;
+    }
+
     public static string BuildOllamaRequestJson(string model, AiPromptPair prompt)
     {
         string cleanModel = string.IsNullOrWhiteSpace(model) ? "llama3.2" : model.Trim();

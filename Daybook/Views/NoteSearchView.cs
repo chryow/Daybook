@@ -27,6 +27,8 @@ internal sealed class NoteSearchView : UserControl
         _getNotesDir = getNotesDir;
         _jumpToDateAndLine = jumpToDateAndLine;
 
+        AutoScaleDimensions = new SizeF(96F, 96F);
+        AutoScaleMode = AutoScaleMode.Dpi;
         Dock = DockStyle.Fill;
         BackColor = EditorialTheme.Paper;
         DoubleBuffered = true;

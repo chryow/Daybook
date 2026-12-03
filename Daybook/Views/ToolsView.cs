@@ -61,6 +61,8 @@ internal sealed class ToolsView : UserControl
         _copyPlainText = copyPlainText;
         _showToast = showToast;
 
+        AutoScaleDimensions = new SizeF(96F, 96F);
+        AutoScaleMode = AutoScaleMode.Dpi;
         Dock = DockStyle.Fill;
         BackColor = EditorialTheme.Paper;
         DoubleBuffered = true;
@@ -76,10 +78,10 @@ internal sealed class ToolsView : UserControl
         };
         grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50f));
         grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50f));
-        grid.RowStyles.Add(new RowStyle(SizeType.Percent, 52f));
-        grid.RowStyles.Add(new RowStyle(SizeType.Percent, 48f));
+        grid.RowStyles.Add(new RowStyle(SizeType.Percent, 54f));
+        grid.RowStyles.Add(new RowStyle(SizeType.Percent, 46f));
 
-        // === CARD 1: DESK TIMER ===
+        // === CARD 1: DESK TIMER (DPI-safe vertical flow rows) ===
         var timerCard = CreateCard("DESK TIMER");
         timerCard.Margin = new Padding(0, 0, 8, 8);
         var timerBody = (Panel)timerCard.Tag!;
@@ -87,38 +89,56 @@ internal sealed class ToolsView : UserControl
         _timerReadout = new Label
         {
             Text = "25:00",
-            Font = EditorialTheme.Mono(24f, FontStyle.Bold),
+            Font = EditorialTheme.Mono(22f, FontStyle.Bold),
             ForeColor = EditorialTheme.Ink,
-            Location = new Point(0, 4),
-            Size = new Size(190, 42),
+            Dock = DockStyle.Top,
+            Height = 38,
             TextAlign = ContentAlignment.MiddleLeft
         };
 
         _timerStatus = new Label
         {
             Text = "IDLE",
-            Font = EditorialTheme.Mono(8.2f, FontStyle.Bold),
+            Font = EditorialTheme.Mono(8f, FontStyle.Bold),
             ForeColor = EditorialTheme.Muted,
-            Location = new Point(0, 46),
-            Size = new Size(300, 18)
+            Dock = DockStyle.Top,
+            Height = 20,
+            TextAlign = ContentAlignment.MiddleLeft
         };
 
-        var preset15 = new EInkButton("15M") { Location = new Point(0, 72), Size = new Size(56, 26) };
-        var preset25 = new EInkButton("25M") { Location = new Point(62, 72), Size = new Size(56, 26) };
-        var preset45 = new EInkButton("45M") { Location = new Point(124, 72), Size = new Size(56, 26) };
+        var presetRow = CreateRowFlow(32);
+        var preset15 = new EInkButton("15M") { Size = new Size(56, 26), Margin = new Padding(0, 2, 6, 0) };
+        var preset25 = new EInkButton("25M") { Size = new Size(56, 26), Margin = new Padding(0, 2, 6, 0) };
+        var preset45 = new EInkButton("45M") { Size = new Size(56, 26), Margin = new Padding(0, 2, 0, 0) };
+        presetRow.Controls.AddRange([preset15, preset25, preset45]);
 
-        _customDurationInput = new EInkInputFrame("MM:SS") { Location = new Point(0, 106), Size = new Size(92, 28) };
+        var inputRow = new TableLayoutPanel
+        {
+            Dock = DockStyle.Top,
+            Height = 34,
+            ColumnCount = 2,
+            RowCount = 1,
+            BackColor = EditorialTheme.Paper,
+            Padding = new Padding(0, 3, 0, 3)
+        };
+        inputRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 92f));
+        inputRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+
+        _customDurationInput = new EInkInputFrame("MM:SS") { Dock = DockStyle.Fill, Margin = new Padding(0, 0, 6, 0) };
         _customDurationInput.Input.Text = "25:00";
+        _timerLabelInput = new EInkInputFrame("Optional focus label") { Dock = DockStyle.Fill, Margin = new Padding(0) };
 
-        _timerLabelInput = new EInkInputFrame("Optional focus label") { Location = new Point(98, 106), Size = new Size(196, 28) };
+        inputRow.Controls.Add(_customDurationInput, 0, 0);
+        inputRow.Controls.Add(_timerLabelInput, 1, 0);
 
         preset15.Click += (_, _) => _startTimer(TimeSpan.FromMinutes(15), _timerLabelInput.Input.Text);
         preset25.Click += (_, _) => _startTimer(TimeSpan.FromMinutes(25), _timerLabelInput.Input.Text);
         preset45.Click += (_, _) => _startTimer(TimeSpan.FromMinutes(45), _timerLabelInput.Input.Text);
 
-        var startBtn = new EInkButton("START") { Location = new Point(0, 142), Size = new Size(88, 28), IsPrimary = true };
-        _pauseResumeBtn = new EInkButton("PAUSE") { Location = new Point(94, 142), Size = new Size(88, 28) };
-        var resetBtn = new EInkButton("RESET") { Location = new Point(188, 142), Size = new Size(80, 28) };
+        var timerActionRow = CreateRowFlow(34);
+        var startBtn = new EInkButton("START") { Size = new Size(82, 28), IsPrimary = true, Margin = new Padding(0, 4, 6, 0) };
+        _pauseResumeBtn = new EInkButton("PAUSE") { Size = new Size(82, 28), Margin = new Padding(0, 4, 6, 0) };
+        var resetBtn = new EInkButton("RESET") { Size = new Size(76, 28), Margin = new Padding(0, 4, 0, 0) };
 
         startBtn.Click += (_, _) =>
         {
@@ -133,10 +153,16 @@ internal sealed class ToolsView : UserControl
         };
         _pauseResumeBtn.Click += (_, _) => _togglePauseTimer();
         resetBtn.Click += (_, _) => _resetTimer();
+        timerActionRow.Controls.AddRange([startBtn, _pauseResumeBtn, resetBtn]);
 
-        timerBody.Controls.AddRange([_timerReadout, _timerStatus, preset15, preset25, preset45, _customDurationInput, _timerLabelInput, startBtn, _pauseResumeBtn, resetBtn]);
+        // DockStyle.Top adds in reverse visual order
+        timerBody.Controls.Add(timerActionRow);
+        timerBody.Controls.Add(inputRow);
+        timerBody.Controls.Add(presetRow);
+        timerBody.Controls.Add(_timerStatus);
+        timerBody.Controls.Add(_timerReadout);
 
-        // === CARD 2: STAY AWAKE ===
+        // === CARD 2: STAY AWAKE (DPI-safe vertical flow rows) ===
         var awakeCard = CreateCard("STAY AWAKE (WIN32 EXECUTION STATE)");
         awakeCard.Margin = new Padding(8, 0, 0, 8);
         var awakeBody = (Panel)awakeCard.Tag!;
@@ -144,44 +170,64 @@ internal sealed class ToolsView : UserControl
         _awakeStatus = new Label
         {
             Text = "INACTIVE — NORMAL SLEEP POLICY",
-            Font = EditorialTheme.Mono(8.5f, FontStyle.Bold),
+            Font = EditorialTheme.Mono(8.3f, FontStyle.Bold),
             ForeColor = EditorialTheme.Muted,
-            Location = new Point(0, 8),
-            Size = new Size(310, 24)
+            Dock = DockStyle.Top,
+            Height = 26,
+            TextAlign = ContentAlignment.MiddleLeft
         };
 
+        var toggleRow = CreateRowFlow(40);
         _awakeToggleBtn = new EInkButton("STAY AWAKE: OFF")
         {
-            Location = new Point(0, 40),
-            Size = new Size(190, 32)
+            Size = new Size(192, 32),
+            Margin = new Padding(0, 4, 0, 0)
         };
         _awakeToggleBtn.Click += (_, _) => _stayAwake.Toggle(_selectedAwakeMode);
+        toggleRow.Controls.Add(_awakeToggleBtn);
 
         var modeHint = new Label
         {
             Text = "DURATION MODE:",
             Font = EditorialTheme.Mono(7.8f, FontStyle.Bold),
             ForeColor = EditorialTheme.Muted,
-            Location = new Point(0, 86),
-            Size = new Size(200, 18)
+            Dock = DockStyle.Top,
+            Height = 22,
+            TextAlign = ContentAlignment.BottomLeft
         };
 
-        var mIndef = CreateAwakeModeButton("INDEFINITE", StayAwakeMode.Indefinite, 0, 108, 92);
-        var m30 = CreateAwakeModeButton("30 MIN", StayAwakeMode.Minutes30, 98, 108, 66);
-        var m60 = CreateAwakeModeButton("60 MIN", StayAwakeMode.Minutes60, 170, 108, 66);
-        var m2h = CreateAwakeModeButton("2 HRS", StayAwakeMode.Hours2, 242, 108, 62);
+        var modeRow = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            WrapContents = true,
+            FlowDirection = FlowDirection.LeftToRight,
+            BackColor = EditorialTheme.Paper,
+            Padding = new Padding(0, 4, 0, 4)
+        };
+
+        var mIndef = CreateAwakeModeButton("INDEFINITE", StayAwakeMode.Indefinite, 92);
+        var m30 = CreateAwakeModeButton("30 MIN", StayAwakeMode.Minutes30, 68);
+        var m60 = CreateAwakeModeButton("60 MIN", StayAwakeMode.Minutes60, 68);
+        var m2h = CreateAwakeModeButton("2 HRS", StayAwakeMode.Hours2, 64);
         _awakeModeButtons = [mIndef, m30, m60, m2h];
+        modeRow.Controls.AddRange(_awakeModeButtons);
 
         var awakeFootnote = new Label
         {
             Text = "Resets automatically on toggle off, expiry, or app exit.",
             Font = EditorialTheme.Mono(7.6f, FontStyle.Regular),
             ForeColor = EditorialTheme.Muted,
-            Location = new Point(0, 148),
-            Size = new Size(310, 26)
+            Dock = DockStyle.Top,
+            Height = 28,
+            TextAlign = ContentAlignment.MiddleLeft
         };
 
-        awakeBody.Controls.AddRange([_awakeStatus, _awakeToggleBtn, modeHint, mIndef, m30, m60, m2h, awakeFootnote]);
+        awakeBody.Controls.Add(awakeFootnote);
+        awakeBody.Controls.Add(modeRow);
+        awakeBody.Controls.Add(modeHint);
+        awakeBody.Controls.Add(toggleRow);
+        awakeBody.Controls.Add(_awakeStatus);
 
         // === CARD 3: ALWAYS-ON-TOP PINNED WINDOWS ===
         var pinCard = CreateCard("PINNED WINDOWS  (CTRL+SHIFT+T)");
@@ -191,15 +237,16 @@ internal sealed class ToolsView : UserControl
         var pinBtnBar = new FlowLayoutPanel
         {
             Dock = DockStyle.Top,
-            Height = 34,
+            AutoSize = true,
+            WrapContents = true,
             BackColor = EditorialTheme.Paper,
             FlowDirection = FlowDirection.LeftToRight,
-            WrapContents = false
+            Padding = new Padding(0, 0, 0, 6)
         };
 
-        var pinSelfBtn = new EInkButton("PIN DAYBOOK") { Width = 104, Height = 26, Margin = new Padding(0, 0, 6, 0) };
-        var unpinSelBtn = new EInkButton("UNPIN SELECTED") { Width = 114, Height = 26, Margin = new Padding(0, 0, 6, 0) };
-        var unpinAllBtn = new EInkButton("UNPIN ALL") { Width = 84, Height = 26, Margin = new Padding(0) };
+        var pinSelfBtn = new EInkButton("PIN DAYBOOK") { Width = 104, Height = 26, Margin = new Padding(0, 0, 6, 4) };
+        var unpinSelBtn = new EInkButton("UNPIN SELECTED") { Width = 114, Height = 26, Margin = new Padding(0, 0, 6, 4) };
+        var unpinAllBtn = new EInkButton("UNPIN ALL") { Width = 84, Height = 26, Margin = new Padding(0, 0, 0, 4) };
 
         pinSelfBtn.Click += (_, _) => _toggleSelfPin();
         unpinAllBtn.Click += (_, _) => _pinManager.UnpinAll(showToast: true);
@@ -268,6 +315,7 @@ internal sealed class ToolsView : UserControl
             BackColor = EditorialTheme.Paper,
             FlowDirection = FlowDirection.LeftToRight,
             WrapContents = true,
+            AutoScroll = true,
             Padding = new Padding(0, 8, 0, 0)
         };
 
@@ -426,12 +474,12 @@ internal sealed class ToolsView : UserControl
         }
     }
 
-    private EInkButton CreateAwakeModeButton(string label, StayAwakeMode mode, int x, int y, int width)
+    private EInkButton CreateAwakeModeButton(string label, StayAwakeMode mode, int width)
     {
         var btn = new EInkButton(label)
         {
-            Location = new Point(x, y),
             Size = new Size(width, 26),
+            Margin = new Padding(0, 0, 6, 4),
             Tag = mode
         };
         btn.Click += (_, _) =>
@@ -445,6 +493,15 @@ internal sealed class ToolsView : UserControl
         };
         return btn;
     }
+
+    private static FlowLayoutPanel CreateRowFlow(int height) => new()
+    {
+        Dock = DockStyle.Top,
+        Height = height,
+        WrapContents = false,
+        FlowDirection = FlowDirection.LeftToRight,
+        BackColor = EditorialTheme.Paper
+    };
 
     private static EInkPanel CreateCard(string title)
     {
@@ -475,7 +532,7 @@ internal sealed class ToolsView : UserControl
         {
             Dock = DockStyle.Fill,
             BackColor = EditorialTheme.Paper,
-            Padding = new Padding(12, 10, 12, 10)
+            Padding = new Padding(12, 8, 12, 8)
         };
 
         card.Controls.Add(body);

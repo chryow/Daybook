@@ -117,6 +117,74 @@ public sealed class AiClient
         return new AiResult(true, fallback, ErrorMessage: remote.ErrorMessage, IsOfflineFallback: true);
     }
 
+    public async Task<AiResult> TestConnectionAsync(AppSettings settings, CancellationToken ct = default)
+    {
+        if (!IsConfigured(settings, out string reason))
+        {
+            return new AiResult(false, string.Empty, reason);
+        }
+
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+
+        if (settings.AiProvider == AiProvider.Gemini)
+        {
+            var ping = new AiPromptPair(
+                "Reply with OK only.",
+                "Ping");
+            AiResult res = await ExecutePromptAsync(settings, ping, ct).ConfigureAwait(false);
+            sw.Stop();
+            if (!res.Success)
+            {
+                return res;
+            }
+
+            string model = string.IsNullOrWhiteSpace(settings.GeminiModel) ? "gemini-2.5-flash" : settings.GeminiModel.Trim();
+            return new AiResult(true, $"CONNECTED · GEMINI ({model}) · {sw.ElapsedMilliseconds} ms");
+        }
+
+        if (!AiPromptBuilder.TryBuildOllamaTagsEndpointUrl(settings.OllamaEndpoint, out string tagsUrl, out string? urlErr))
+        {
+            return new AiResult(false, string.Empty, urlErr);
+        }
+
+        try
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Get, tagsUrl);
+            using HttpResponseMessage resp = await _httpClient.SendAsync(req, ct).ConfigureAwait(false);
+            string json = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+            sw.Stop();
+
+            if (!resp.IsSuccessStatusCode)
+            {
+                return new AiResult(false, string.Empty, $"Ollama HTTP {(int)resp.StatusCode} ({sw.ElapsedMilliseconds} ms)");
+            }
+
+            string targetModel = string.IsNullOrWhiteSpace(settings.OllamaModel) ? "llama3.2" : settings.OllamaModel.Trim();
+            IReadOnlyList<string> installed = AiPromptBuilder.ParseOllamaInstalledModels(json);
+            bool found = installed.Any(m =>
+                m.Equals(targetModel, StringComparison.OrdinalIgnoreCase) ||
+                m.StartsWith(targetModel + ":", StringComparison.OrdinalIgnoreCase));
+
+            if (!found && installed.Count > 0)
+            {
+                return new AiResult(
+                    false,
+                    string.Empty,
+                    $"Ollama reachable ({sw.ElapsedMilliseconds} ms), but '{targetModel}' not pulled. Run: ollama pull {targetModel}");
+            }
+
+            return new AiResult(true, $"CONNECTED · OLLAMA ({targetModel}) · {sw.ElapsedMilliseconds} ms");
+        }
+        catch (TaskCanceledException)
+        {
+            return new AiResult(false, string.Empty, "Ollama connection timed out.");
+        }
+        catch (HttpRequestException ex)
+        {
+            return new AiResult(false, string.Empty, $"Cannot reach Ollama: {ex.Message}");
+        }
+    }
+
     public static bool IsConfigured(AppSettings settings, out string reason)
     {
         if (settings.AiProvider == AiProvider.Gemini)

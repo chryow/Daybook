@@ -11,7 +11,8 @@
     <AssemblyName>Daybook</AssemblyName>
     <RootNamespace>Daybook</RootNamespace>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
-    <Version>1.0.0</Version>
+    <ApplicationIcon>Assets\daybook.ico</ApplicationIcon>
+    <Version>1.1.0</Version>
     <Product>Daybook</Product>
     <Authors>chryow</Authors>
     <Description>Lightweight Windows desktop daily desk ledger, AI note/clipboard assistant, and micro-utility kit.</Description>

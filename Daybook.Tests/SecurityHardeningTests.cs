@@ -187,6 +187,61 @@ public sealed class SecurityHardeningTests : IDisposable
         Assert.Equal(expectedInsecureRemote, AiPromptBuilder.IsInsecureRemoteOllamaEndpoint(input));
     }
 
+    [Fact]
+    public async Task AiClient_TestConnectionAsync_VerifiesGeminiAndOllamaInstalledModels()
+    {
+        // Gemini success via x-goog-api-key header
+        var geminiHandler = new StubHandler(req =>
+        {
+            Assert.True(req.Headers.Contains("x-goog-api-key"));
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("""{"candidates":[{"content":{"parts":[{"text":"OK"}]}}]}""", Encoding.UTF8, "application/json")
+            };
+        });
+        using var geminiHttp = new HttpClient(geminiHandler);
+        var geminiClient = new AiClient(geminiHttp);
+        AiResult gRes = await geminiClient.TestConnectionAsync(new AppSettings
+        {
+            AiProvider = AiProvider.Gemini,
+            GeminiApiKey = "valid-key",
+            GeminiModel = "gemini-2.5-flash"
+        });
+        Assert.True(gRes.Success);
+        Assert.Contains("CONNECTED · GEMINI (gemini-2.5-flash)", gRes.Content);
+
+        // Ollama reachable with installed model
+        var ollamaHandler = new StubHandler(req =>
+        {
+            Assert.Equal("http://localhost:11434/api/tags", req.RequestUri?.ToString());
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("""{"models":[{"name":"llama3.2:latest"},{"name":"qwen2.5:7b"}]}""", Encoding.UTF8, "application/json")
+            };
+        });
+        using var ollamaHttp = new HttpClient(ollamaHandler);
+        var ollamaClient = new AiClient(ollamaHttp);
+
+        AiResult okRes = await ollamaClient.TestConnectionAsync(new AppSettings
+        {
+            AiProvider = AiProvider.Ollama,
+            OllamaEndpoint = "http://localhost:11434",
+            OllamaModel = "llama3.2"
+        });
+        Assert.True(okRes.Success);
+        Assert.Contains("CONNECTED · OLLAMA (llama3.2)", okRes.Content);
+
+        // Ollama reachable, but requested model not pulled
+        AiResult missingRes = await ollamaClient.TestConnectionAsync(new AppSettings
+        {
+            AiProvider = AiProvider.Ollama,
+            OllamaEndpoint = "http://localhost:11434",
+            OllamaModel = "mistral"
+        });
+        Assert.False(missingRes.Success);
+        Assert.Contains("ollama pull mistral", missingRes.ErrorMessage);
+    }
+
     private sealed class ReversibleTestSecretProtector : ISecretProtector
     {
         private const string Prefix = "enc:v1:";

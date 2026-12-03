@@ -63,6 +63,8 @@ internal sealed class MainForm : Form
     private readonly ToolsView _toolsView;
     private readonly SettingsView _settingsView;
 
+    private readonly Dictionary<string, bool> _hotkeyStatuses = new(StringComparer.OrdinalIgnoreCase);
+
     private QuickCommandForm? _activeQuickBar;
     private bool _clipboardListenerRegistered;
     private bool _hotkeysRegistered;
@@ -93,6 +95,8 @@ internal sealed class MainForm : Form
 
         _appIcon = IconFactory.CreateAppIcon();
 
+        AutoScaleDimensions = new SizeF(96F, 96F);
+        AutoScaleMode = AutoScaleMode.Dpi;
         Text = "Daybook";
         Icon = _appIcon;
         Size = new Size(Math.Max(780, _settings.WindowWidth), Math.Max(520, _settings.WindowHeight));
@@ -297,7 +301,9 @@ internal sealed class MainForm : Form
 
         _settingsView = new SettingsView(
             () => _settings,
-            ApplyUpdatedSettings);
+            ApplyUpdatedSettings,
+            _aiClient,
+            () => _hotkeyStatuses);
 
         _navToday.Click += (_, _) => SwitchToView(_todayView, _navToday);
         _navSearch.Click += (_, _) =>
@@ -583,29 +589,34 @@ internal sealed class MainForm : Form
     private void RegisterAllGlobalHotkeys()
     {
         UnregisterAllGlobalHotkeys();
+        _hotkeyStatuses.Clear();
         if (!IsHandleCreated)
         {
             return;
         }
 
-        TryRegisterOne(HotkeyIdQuickBar, _settings.HotkeyQuickBar);
-        TryRegisterOne(HotkeyIdClipboard, _settings.HotkeyClipboard);
-        TryRegisterOne(HotkeyIdAiClipboard, _settings.HotkeyAiClipboard);
-        TryRegisterOne(HotkeyIdWindowPin, _settings.HotkeyWindowPin);
-        TryRegisterOne(HotkeyIdEyedropper, _settings.HotkeyEyedropper);
-        TryRegisterOne(HotkeyIdNoteSearch, string.IsNullOrWhiteSpace(_settings.HotkeyNoteSearch) ? "Ctrl+Shift+F" : _settings.HotkeyNoteSearch);
+        TryRegisterOne(HotkeyIdQuickBar, "QuickBar", _settings.HotkeyQuickBar);
+        TryRegisterOne(HotkeyIdClipboard, "Clipboard", _settings.HotkeyClipboard);
+        TryRegisterOne(HotkeyIdAiClipboard, "AiClipboard", _settings.HotkeyAiClipboard);
+        TryRegisterOne(HotkeyIdWindowPin, "WindowPin", _settings.HotkeyWindowPin);
+        TryRegisterOne(HotkeyIdEyedropper, "Eyedropper", _settings.HotkeyEyedropper);
+        TryRegisterOne(HotkeyIdNoteSearch, "NoteSearch", string.IsNullOrWhiteSpace(_settings.HotkeyNoteSearch) ? "Ctrl+Shift+F" : _settings.HotkeyNoteSearch);
         _hotkeysRegistered = true;
+        _settingsView.RefreshHotkeyStatuses();
     }
 
-    private void TryRegisterOne(int id, string shortcut)
+    private void TryRegisterOne(int id, string statusKey, string shortcut)
     {
         if (!HotkeyParser.TryParse(shortcut, out uint mods, out uint vk))
         {
+            _hotkeyStatuses[statusKey] = false;
             _logger.Warn($"Invalid hotkey string skipped: '{shortcut}'");
             return;
         }
 
-        if (!Win32.RegisterHotKey(Handle, id, mods, vk))
+        bool registered = Win32.RegisterHotKey(Handle, id, mods, vk);
+        _hotkeyStatuses[statusKey] = registered;
+        if (!registered)
         {
             _logger.Warn($"Could not register global hotkey '{shortcut}' (id={id}). It may already be bound by another app.");
         }
